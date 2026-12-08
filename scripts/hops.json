@@ -1,0 +1,13 @@
+[
+  ["wait", 0.4],
+  ["hop", 3],
+  ["highjump", "sky"],
+  ["wait", 0.5],
+  ["jump"],
+  ["wait", 0.3],
+  ["highjump"],
+  ["wait", 0.4],
+  ["hop", 2],
+  ["highjump", "sky"],
+  ["blink"]
+]

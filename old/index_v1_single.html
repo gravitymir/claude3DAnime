@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Clawd — анимация</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07080f; color: #cfd3e6; font: 13px/1.45 system-ui, sans-serif; overflow: hidden; }
+  #stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; width: min(100vw, calc(100vh * var(--ar))); height: auto; }
+  #help { position: absolute; left: 12px; top: 10px; background: rgba(10,12,24,.82); border: 1px solid #2a2f4a; border-radius: 8px; padding: 8px 12px; max-width: 360px; }
+  #help b { color: #fff; }
+  #help.hidden { display: none; }
+  #rec { position: absolute; right: 14px; top: 12px; color: #ff5a5a; font-weight: 700; letter-spacing: .08em; display: none; }
+  #rec.on { display: block; }
+  #log { position: absolute; right: 14px; bottom: 10px; color: #8a90b0; }
+  kbd { background: #20253c; border: 1px solid #3a4060; border-radius: 3px; padding: 0 4px; font: 12px monospace; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="help">
+  <b>Clawd</b> — <kbd>←</kbd><kbd>→</kbd> бег, <kbd>↑</kbd> прыжок со взглядом вверх, <kbd>Space</kbd> прыжок, с <kbd>Shift</kbd> — выше (<kbd>Shift</kbd>+<kbd>↑</kbd> ещё и смотрит в небо), <kbd>↓</kbd> присесть,
+  <kbd>A</kbd><kbd>D</kbd> взгляд влево/вправо, <kbd>W</kbd><kbd>S</kbd> вверх/вниз с наклоном, <kbd>Shift</kbd>+<kbd>W</kbd><kbd>S</kbd> только глазами, <kbd>B</kbd> моргнуть,
+  <kbd>Q</kbd> прищур, <kbd>Z</kbd> уснуть/проснуться, <kbd>C</kbd> камера за ним, <kbd>G</kbd> фон,
+  <kbd>O</kbd> очки (нет / тёмные / звёзды), <kbd>R</kbd> запись видео, <kbd>H</kbd> скрыть подсказку.<br>
+  Сценарий из консоли: <code>clawd.play([["run",-1,1.5],["jump"],["lean","down",1],["look","up",1],["sleep",3]])</code>
+</div>
+<div id="rec">● REC</div>
+<div id="log"></div>
+<script src="three.min.js"></script>
+<script>
+'use strict';
+// ---------- параметры из адреса: ?w=1280&h=720&bg=pcb|green|dark&script=[...]&rec=1
+const Q = new URLSearchParams(location.search);
+const W = +Q.get('w') || 1280, H = +Q.get('h') || 720;
+document.documentElement.style.setProperty('--ar', W / H);
+
+const renderer = new THREE.WebGLRenderer({canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true});
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+const scene = new THREE.Scene();
+
+// ---------- камера: ортографическая, как в изометрии на картинках
+const VIEW = +Q.get('view') || 40;                      // ширина кадра в «пикселях» персонажа
+const cam = new THREE.OrthographicCamera(-VIEW / 2, VIEW / 2, VIEW / 2 * H / W, -VIEW / 2 * H / W, 0.1, 400);
+const CAM_OFF = new THREE.Vector3(30, 26, 40);
+let camFollow = true, camX = 0;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x2a2440, 0.75));
+const sun = new THREE.DirectionalLight(0xffffff, 0.55);
+sun.position.set(6, 14, 9);
+scene.add(sun);
+
+// ---------- фон: плата (процедурная текстура), зелёный или тёмный
+function pcbTexture(base, line, seed) {
+  const N = 1024, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  let s = seed; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = base; g.fillRect(0, 0, N, N);
+  g.strokeStyle = line; g.lineWidth = 3; g.globalAlpha = 0.55;
+  for (let i = 0; i < 70; i++) {          // дорожки с изломом 45°
+    let x = rnd() * N, y = rnd() * N; g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 4; k++) {
+      const L = 40 + rnd() * 160, d = Math.floor(rnd() * 8) * Math.PI / 4;
+      x += Math.cos(d) * L; y += Math.sin(d) * L; g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  for (let i = 0; i < 260; i++) {         // переходные отверстия
+    const x = rnd() * N, y = rnd() * N, r = 2 + rnd() * 3;
+    g.fillStyle = '#c9c3d8'; g.globalAlpha = 0.5; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1; g.fillStyle = 'rgba(8,10,25,.75)';
+  for (let i = 0; i < 14; i++) { const x = rnd() * N, y = rnd() * N; g.beginPath(); g.arc(x, y, 14 + rnd() * 26, 0, 7); g.fill(); }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 2); t.anisotropy = 8;
+  return t;
+}
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 80),
+  new THREE.MeshLambertMaterial({map: pcbTexture('#3a2a4a', '#8a6fa8', 7)}));
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+const BGS = ['pcb', 'dark', 'green'];
+let bg = BGS.indexOf(Q.get('bg')); if (bg < 0) bg = 0;
+function applyBg() {
+  const k = BGS[bg];
+  ground.visible = k === 'pcb';
+  scene.background = new THREE.Color(k === 'green' ? 0x00b140 : 0x0b0d1a);
+  shadow.visible = k !== 'green' || true;
+}
+
+// ---------- персонаж из «пикселей» (1 единица = 1 пиксель спрайта)
+const ORANGE = 0xd97757, EYE = 0x1c1412;
+const mBody = new THREE.MeshLambertMaterial({color: ORANGE});
+const mEye = new THREE.MeshBasicMaterial({color: EYE});
+const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+
+const LEG_H = 1, BW = 8, BH = 5, BD = 4;
+const root = new THREE.Group();        // положение в мире (x, высота прыжка)
+const squash = new THREE.Group();      // сплющивание от ступней
+const bodyG = new THREE.Group();       // корпус над ногами
+root.add(squash); squash.add(bodyG); scene.add(root);
+
+const body = box(BW, BH, BD, mBody); body.position.y = BH / 2; bodyG.add(body);
+const arms = [-1, 1].map(s => { const a = box(1, 1.5, 3, mBody); a.position.set(s * (BW / 2 + 0.5), 1.75, 0); bodyG.add(a); return a; });
+const eyes = [-1, 1].map(s => { const e = box(1, 1, 0.12, mEye); e.position.set(s * 1.9, 2.4, BD / 2 + 0.05); bodyG.add(e); return e; });
+// ---------- очки: ?glasses=0 (тёмные) | 1 (звёзды), имена cool|star тоже, ["glasses","star"], клавиша O
+const GLASSES = {
+  // тёмные очки: широкая оправа на всё лицо, два стекла, блик в левом верхнем углу
+  cool: [
+    {c: 0x0e0e12, r: [[-4.0, 2.75, 8.0, 0.55], [-3.1, 1.75, 2.6, 1.2], [0.5, 1.75, 2.6, 1.2]]},
+    {c: 0xc3ced8, r: [[-2.8, 2.3, 0.55, 0.55], [0.8, 2.3, 0.55, 0.55]]},
+  ],
+  // очки-звёзды: две золотые пиксельные звезды, тёмное стекло и блик
+  star: (() => {
+    const P = 0.42, rows = ['...#...', '..###..', '#######', '.#####.', '..###..', '.##.##.', '.#...#.'];
+    const gold = [], dark = [], glint = [];
+    for (const cx of [-1.9, 1.9]) {
+      rows.forEach((row, r) => [...row].forEach((ch, c) => {
+        if (ch !== '#') return;
+        const x = cx + (c - 3.5) * P, y = 2.65 + (3 - r) * P;
+        const lens = (r === 2 || r === 3) && c >= 2 && c <= 4;
+        const g = r === 2 && c === 2;
+        (g ? glint : lens ? dark : gold).push([x, y, P, P]);
+      }));
+    }
+    gold.push([-0.5, 2.65 + 0.5 * P, 1.0, P]);   // перемычка
+    return [{c: 0xffc83d, r: gold}, {c: 0x241a3a, r: dark}, {c: 0xffffff, r: glint}];
+  })(),
+};
+const glassesG = new THREE.Group(); bodyG.add(glassesG);
+let glassesKind = '';
+function setGlasses(kind) {
+  // 0 — тёмные (cool), 1 — звёзды (star); имена тоже работают; без параметра — без очков
+  kind = {'0': 'cool', '1': 'star'}[String(kind)] || kind;
+  kind = GLASSES[kind] ? kind : '';
+  glassesKind = kind;
+  while (glassesG.children.length) glassesG.remove(glassesG.children[0]);
+  // каждая следующая часть — на свой слой чуть впереди: блик не должен лежать в одной плоскости со стеклом
+  if (kind) GLASSES[kind].forEach((part, i) => {
+    const m = new THREE.MeshBasicMaterial({color: part.c});
+    for (const [x, y, w, h] of part.r) {
+      const b = box(w, h, 0.16, m); b.position.set(x + w / 2, y + h / 2, BD / 2 + 0.08 + i * 0.04); glassesG.add(b);
+    }
+  });
+  eyes.forEach(e => { e.visible = !kind; });
+}
+const legs = [-3.5, -1.9, 1.9, 3.5].map(x => {
+  const g = new THREE.Group(); const l = box(1, LEG_H, 3, mBody); l.position.y = -LEG_H / 2; g.add(l);
+  g.position.set(x, LEG_H, 0); squash.add(g); return g;
+});
+
+// мягкая тень-пятно
+const shCv = document.createElement('canvas'); shCv.width = shCv.height = 128;
+{ const g = shCv.getContext('2d'), gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(0,0,0,.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(11, 6), new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(shCv), transparent: true, depthWrite: false}));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02; scene.add(shadow);
+applyBg();
+
+// буквы Z для сна
+function zTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 32; const g = cv.getContext('2d');
+  g.fillStyle = '#c8cde6';
+  [[0,0,7],[5,1,1],[4,2,1],[3,3,1],[2,4,1],[1,5,1],[0,6,7]].forEach(([x, y, w]) => g.fillRect(4 + x * 3.4, 4 + y * 3.4, w * 3.4, 3.4));
+  const t = new THREE.CanvasTexture(cv); t.magFilter = THREE.NearestFilter; return t;
+}
+const zTex = zTexture(), zs = [];
+
+// ---------- состояние
+const st = {
+  x: 0, vx: 0, keyDir: 0, cmdDir: 0, speed: 7,
+  y: 0, vy: 0, ground: true, pre: 0,
+  sq: 1, sqV: 0,
+  crouch: 0, keyCrouch: false, cmdCrouch: false,
+  look: {x: 0, y: 0}, lookT: {x: 0, y: 0}, lean: 0, leanT: 0,
+  eyeMode: 'open', blink: 0, squint: false, sleep: false,
+  phase: 0, nextBlink: 2, zTimer: 0, idle: 0,
+};
+const G = 60;
+const JELLY = Q.get('jelly') != null ? +Q.get('jelly') : 0.5;
+
+// ---------- часы сцены и ожидание
+let T = 0; const waiters = [];
+const wait = s => new Promise(r => waiters.push({end: T + Math.max(0, s), r}));
+
+// ---------- действия (каждое — Promise, для сценариев)
+const act = {
+  run: async (dir = 1, sec = 1, speed = 7) => { wake(); st.cmdDir = Math.sign(dir); st.speed = speed; await wait(sec); st.cmdDir = 0; await wait(0.2); },
+  walk: (dir = 1, sec = 1) => act.run(dir, sec, 3),
+  // jump(h, 'up') — прыжок со взглядом вверх
+  jump: async (h = 3, look) => {
+    wake(); if (st.ground && st.pre <= 0) { st.pre = 0.09; st.jumpH = h; }
+    // 'up' — глаза вверх; 'sky' — выгнуться назад и смотреть прямо над собой
+    if (look === 'up') st.lookT.y = 1;
+    if (look === 'sky') { st.lookT.y = 1.6; st.leanT = -1.8; }
+    await wait(0.1); while (!st.ground || st.pre > 0) await wait(1 / 60);
+    if (look === 'up' || look === 'sky') { st.lookT.y = 0; st.leanT = 0; }
+    await wait(0.15);
+  },
+  // hop(n) — n маленьких подскоков (разбег перед большим прыжком)
+  hop: async (n = 2, h = 1) => { for (let i = 0; i < n; i++) await act.jump(h); },
+  // highjump('sky') — прыжок повыше
+  highjump: (look) => act.jump(5.5, look),
+  look: async (dir = 'center', sec) => {
+    const m = {left: [-1, 0], right: [1, 0], up: [0, 1], down: [0, -1], center: [0, 0], 'down-left': [-1, -1], 'down-right': [1, -1]}[dir] || [0, 0];
+    st.lookT.x = m[0]; st.lookT.y = m[1];
+    if (sec != null) { await wait(sec); st.lookT.x = st.lookT.y = 0; await wait(0.15); }
+  },
+  // lean('down'|'up', sec) — тот же взгляд, но с наклоном корпуса
+  lean: async (dir = 'down', sec) => {
+    const k = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+    st.leanT = k; st.lookT.y = -k;
+    if (sec != null) { await wait(sec); st.leanT = 0; st.lookT.y = 0; await wait(0.25); }
+  },
+  blink: async () => { st.blink = 0.13; await wait(0.2); },
+  squint: async (sec = 1) => { st.squint = true; await wait(sec); st.squint = false; await wait(0.1); },
+  crouch: async (sec = 1) => { wake(); st.cmdCrouch = true; await wait(sec); st.cmdCrouch = false; await wait(0.25); },
+  sleep: async (sec) => { st.sleep = true; st.zTimer = 0.3; if (sec != null) { await wait(sec); wake(); await wait(0.3); } },
+  wake: async () => { wake(); await wait(0.3); },
+  glasses: async (kind = 'cool') => { setGlasses(kind); await wait(0.05); },
+  wait: sec => wait(sec),
+  goto: async (x, speed = 7) => { const d = Math.sign(x - st.x); if (!d) return; await act.run(d, Math.abs(x - st.x) / speed, speed); },
+  home: () => { st.x = 0; st.vx = 0; camX = 0; },
+};
+function wake() { if (st.sleep) { st.sleep = false; st.blink = 0.15; } }
+
+let playing = Promise.resolve();
+function play(script) {
+  // [["run",-1,1.5],["jump",3],["look","down",1],["sleep",2]] — по очереди
+  playing = playing.then(async () => {
+    for (const step of script) {
+      const [name, ...args] = Array.isArray(step) ? step : [step];
+      if (!act[name]) { console.warn('unknown action', name); continue; }
+      log(name + (args.length ? ' ' + args.join(' ') : ''));
+      await act[name](...args);
+    }
+    log('');
+  });
+  return playing;
+}
+const logEl = document.getElementById('log'); const log = s => { logEl.textContent = s; };
+
+// ---------- запись видео с холста
+const rec = {
+  mr: null, chunks: [], last: null,
+  start() {
+    if (this.mr) return;
+    const types = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'];
+    const mime = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+    this.mr = new MediaRecorder(renderer.domElement.captureStream(60), {mimeType: mime, videoBitsPerSecond: 10e6});
+    this.chunks = []; this.mr.ondataavailable = e => e.data.size && this.chunks.push(e.data);
+    this.mr.start(250); document.getElementById('rec').classList.add('on');
+  },
+  stop(download = true) {
+    return new Promise(res => {
+      if (!this.mr) return res(null);
+      const mr = this.mr; this.mr = null;
+      mr.onstop = () => {
+        const blob = new Blob(this.chunks, {type: mr.mimeType}); this.last = blob;
+        document.getElementById('rec').classList.remove('on');
+        if (download) {
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+          a.download = 'clawd-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + (mr.mimeType.includes('mp4') ? '.mp4' : '.webm');
+          a.click();
+        }
+        res(blob);
+      };
+      mr.stop();
+    });
+  },
+};
+// record(script) — снять сценарий; с {save: 'name.mp4'} ролик уходит на serve.py в recordings/
+async function record(script, opt = {}) {
+  rec.start(); await wait(0.3); await play(script); await wait(opt.tail ?? 0.6);
+  const blob = await rec.stop(!opt.save);
+  if (opt.save && blob) {
+    const ext = blob.type.includes('mp4') ? '.mp4' : '.webm';
+    const name = String(opt.save).replace(/\.(mp4|webm)$/, '') + ext;
+    const r = await fetch('/save?name=' + encodeURIComponent(name), {method: 'POST', body: blob});
+    return r.ok ? await r.text() : 'save failed: ' + r.status;
+  }
+  return blob;
+}
+
+// ---------- клавиатура
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.repeat) return; keys.add(e.code);
+  const k = e.code;
+  if (k === 'ArrowUp') { e.shiftKey ? act.jump(5.5, 'sky') : act.jump(3, 'up'); e.preventDefault(); }
+  if (k === 'Space') { e.shiftKey ? act.jump(5.5) : act.jump(); e.preventDefault(); }
+  if (k === 'KeyA') st.lookT.x = -1; if (k === 'KeyD') st.lookT.x = 1;
+  if (k === 'KeyW') { st.lookT.y = 1; st.leanT = e.shiftKey ? 0 : -1; }
+  if (k === 'KeyS') { st.lookT.y = -1; st.leanT = e.shiftKey ? 0 : 1; }
+  if (k === 'KeyB') act.blink();
+  if (k === 'KeyQ') st.squint = true;
+  if (k === 'KeyZ') st.sleep ? wake() : act.sleep();
+  if (k === 'KeyC') camFollow = !camFollow;
+  if (k === 'KeyG') { bg = (bg + 1) % BGS.length; applyBg(); }
+  if (k === 'KeyR') rec.mr ? rec.stop() : rec.start();
+  if (k === 'KeyH') document.getElementById('help').classList.toggle('hidden');
+  if (k === 'KeyO') { const L = ['', 'cool', 'star']; setGlasses(L[(L.indexOf(glassesKind) + 1) % L.length]); }
+  if (k.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => {
+  keys.delete(e.code);
+  if (e.code === 'KeyA' || e.code === 'KeyD') st.lookT.x = 0;
+  if (e.code === 'KeyW' || e.code === 'KeyS') { st.lookT.y = 0; st.leanT = 0; }
+  if (e.code === 'KeyQ') st.squint = false;
+});
+
+// ---------- шаг симуляции
+const lerp = (a, b, k) => a + (b - a) * Math.min(1, k);
+function step(dt) {
+  T += dt;
+  st.keyDir = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+  st.keyCrouch = keys.has('ArrowDown');
+  if (st.keyDir || st.keyCrouch) wake();
+  const dir = st.keyDir || st.cmdDir;
+  const crouchOn = st.keyCrouch || st.cmdCrouch || st.sleep;
+
+  // бег
+  st.vx = lerp(st.vx, dir * st.speed * (crouchOn && !st.sleep ? 0.4 : 1), dt * 12);
+  st.x = Math.max(-100, Math.min(100, st.x + st.vx * dt));
+  const run = Math.min(1, Math.abs(st.vx) / 5);
+  st.phase += dt * (6 + Math.abs(st.vx) * 2.2);
+
+  // прыжок: присел — оттолкнулся — полёт — приземление
+  if (st.pre > 0) { st.pre -= dt; if (st.pre <= 0) { st.vy = Math.sqrt(2 * G * (st.jumpH || 3)); st.ground = false; st.sqV += 7; } }
+  if (!st.ground) {
+    st.vy -= G * dt; st.y += st.vy * dt;
+    if (st.y <= 0) { st.y = 0; st.sqV -= Math.min(9, Math.abs(st.vy) * 0.35); st.vy = 0; st.ground = true; }
+  }
+  // пружина сплющивания
+  let sqT = 1;
+  if (st.pre > 0) sqT = 0.78;
+  if (!st.ground) sqT = 1 + Math.max(-0.12, Math.min(0.14, st.vy * 0.012));
+  if (st.sleep) sqT = 1 + 0.025 * Math.sin(T * 2.2);
+  st.sqV += (180 * (sqT - st.sq) - 14 * st.sqV) * dt; st.sq += st.sqV * dt;
+
+  st.crouch = lerp(st.crouch, crouchOn ? (st.sleep ? 0.5 : 1) : 0, dt * 14);
+
+  // глаза
+  const auto = Math.abs(st.vx) > 1 && !st.lookT.x ? Math.sign(st.vx) * 0.8 : 0;
+  st.look.x = lerp(st.look.x, st.lookT.x || auto, dt * 18);
+  st.look.y = lerp(st.look.y, st.lookT.y, dt * 18);
+  if (!st.sleep && !dir && T > st.nextBlink) { st.blink = 0.13; st.nextBlink = T + 2 + Math.random() * 3.5; }
+  if (st.blink > 0) st.blink -= dt;
+  const closed = st.sleep || st.blink > 0;
+  const ew = closed ? 1.35 : st.squint ? 1.3 : 0.6, eh = closed ? 0.28 : st.squint ? 0.5 : 1.3;
+  eyes.forEach((e, i) => {
+    e.scale.x = lerp(e.scale.x, ew, dt * 30); e.scale.y = lerp(e.scale.y, eh, dt * 30);
+    e.position.x = (i ? 1 : -1) * 1.9 + st.look.x * 0.75;
+    e.position.y = 2.4 + st.look.y * 0.6 - (st.sleep ? 0.3 : 0);
+  });
+
+  // ноги, руки, наклон
+  legs.forEach((l, i) => {
+    const lift = run * Math.max(0, Math.sin(st.phase + (i % 2 ? Math.PI : 0))) * 0.45;
+    l.position.y = LEG_H + lift * (st.ground ? 1 : 0);
+    l.scale.y = 1 - st.crouch * 0.7 + (st.ground ? 0 : 0.15);
+    l.position.y -= 0;
+  });
+  arms.forEach((a, i) => { a.position.y = 1.75 + run * Math.sin(st.phase + i * Math.PI) * 0.18 + (st.ground ? 0 : 0.3); });
+  const legTop = LEG_H * (1 - st.crouch * 0.7);
+  bodyG.position.y = legTop + run * Math.abs(Math.sin(st.phase)) * 0.25;
+  bodyG.rotation.z = lerp(bodyG.rotation.z, -st.vx * 0.012, dt * 10);
+  // наклон: вперёд — заглянуть за край, назад — посмотреть вверх; ось — низ корпуса
+  st.lean = lerp(st.lean, st.leanT, dt * 9);
+  bodyG.rotation.x = st.lean > 0 ? st.lean * 0.16 : st.lean * 0.14;
+  bodyG.position.z = st.lean * 0.15;
+  // JELLY — сила сплющивания/вытягивания (1 — как было, 0.5 — вдвое мягче; ?jelly=0.3 в адресе)
+  const s = (1 + (st.sq - 1) * JELLY) * (1 - st.crouch * 0.06);
+  squash.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s));
+  root.position.set(st.x, st.y, 0);
+
+  // тень
+  shadow.position.x = st.x; const sh = 1 / (1 + st.y * 0.12);
+  shadow.scale.set(sh, sh, 1); shadow.material.opacity = sh;
+
+  // сон: буквы Z
+  if (st.sleep) { st.zTimer -= dt; if (st.zTimer <= 0) { st.zTimer = 0.9; spawnZ(); } }
+  for (let i = zs.length - 1; i >= 0; i--) {
+    const z = zs[i]; z.t += dt;
+    z.s.position.set(st.x + 4.5 + z.t * 1.2 + Math.sin(z.t * 3) * 0.3, LEG_H + BH + 0.5 + z.t * 2.2, 1);
+    const k = 0.9 + z.t * 0.5; z.s.scale.set(k, k, 1);
+    z.s.material.opacity = Math.max(0, 1 - z.t / 2.2);
+    if (z.t > 2.2) { scene.remove(z.s); zs.splice(i, 1); }
+  }
+
+  // камера
+  camX = camFollow ? lerp(camX, st.x, dt * 3) : camX;
+  cam.position.set(camX + CAM_OFF.x, CAM_OFF.y, CAM_OFF.z);
+  cam.lookAt(camX, 3, 0);
+
+  for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].end <= T) { waiters[i].r(); waiters.splice(i, 1); }
+}
+function spawnZ() {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map: zTex, transparent: true, depthWrite: false}));
+  scene.add(s); zs.push({s, t: 0});
+}
+
+let last = performance.now(), offline = false;
+function advance(dt) { while (dt > 1e-9) { const h = Math.min(dt, 1 / 120); step(h); dt -= h; } }
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!offline) { advance(dt); renderer.render(scene, cam); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// render(script, {name, fps}) — покадровый рендер, не зависит от скорости вкладки:
+// кадры уходят на serve.py, ffmpeg собирает recordings/<name>.mp4
+async function render(script, opt = {}) {
+  const name = String(opt.name || 'clawd').replace(/[^\w.-]/g, '_'), fps = opt.fps || 60;
+  offline = true;
+  let done = false; play(script).then(() => { done = true; });
+  // кадр — синхронно (toDataURL), пачкой по 30: в фоновой вкладке toBlob и частые запросы тормозят
+  const jpeg = () => { const s = atob(renderer.domElement.toDataURL('image/jpeg', 0.95).split(',')[1]);
+    const a = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k); return a; };
+  let i = 0, tail = Math.round((opt.tail ?? 0.6) * fps), lead = Math.round(0.2 * fps), batch = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const parts = []; for (const a of batch) { const h = new Uint8Array(4); new DataView(h.buffer).setUint32(0, a.length); parts.push(h, a); }
+    const r = await fetch(`/frames?name=${name}&i=${i - batch.length}`, {method: 'POST', body: new Blob(parts)});
+    if (!r.ok) throw new Error('frame upload failed: ' + r.status);
+    batch = []; log('render ' + name + ': ' + i + ' frames');
+  };
+  try {
+    while (true) {
+      if (lead-- <= 0) advance(1 / fps);
+      for (let k = 0; k < 4; k++) await Promise.resolve();   // дать сценарию сделать следующий шаг
+      renderer.render(scene, cam);
+      batch.push(jpeg()); i++;
+      if (batch.length >= 30) await flush();
+      if (done && tail-- <= 0) break;
+      if (i > fps * 300) throw new Error('longer than 5 min');
+    }
+    await flush();
+    const r = await fetch(`/encode?name=${name}&fps=${fps}`, {method: 'POST'});
+    return await r.text();
+  } finally { offline = false; last = performance.now(); }
+}
+
+window.clawd = {act, play, record, render, rec, state: st, wait, setBg: k => { bg = Math.max(0, BGS.indexOf(k)); applyBg(); }, follow: on => { camFollow = on; }};
+Object.keys(act).forEach(k => { window.clawd[k] = act[k]; });
+
+setGlasses(Q.has('glasses') ? Q.get('glasses') : '');
+
+// ?script=[...] — сыграть; &rec=1 — записать в реальном времени; &render=имя — покадрово в recordings/имя.mp4
+// (?scriptfile=x.json — сценарий из файла рядом со страницей)
+(async () => {
+  let sc = null;
+  try {
+    if (Q.get('scriptfile')) sc = await (await fetch(Q.get('scriptfile'))).json();
+    else if (Q.get('script')) sc = JSON.parse(Q.get('script'));
+  } catch (e) { console.error(e); document.title = 'ERROR ' + e; return; }
+  if (!sc) return;
+  document.getElementById('help').classList.add('hidden');
+  if (Q.get('render')) {
+    try { document.title = 'DONE ' + await render(sc, {name: Q.get('render'), fps: +Q.get('fps') || 60}); }
+    catch (e) { document.title = 'ERROR ' + e; fetch('/log', {method: 'POST', body: String(e)}); }
+  } else if (Q.get('rec')) record(sc); else play(sc);
+})();
+</script>
+</body>
+</html>

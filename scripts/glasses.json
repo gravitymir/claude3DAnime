@@ -1,0 +1,17 @@
+[
+  ["wait", 0.6],
+  ["glasses", "cool"],
+  ["wait", 1.0],
+  ["hop", 2],
+  ["highjump", "sky"],
+  ["wait", 0.5],
+  ["glasses", "star"],
+  ["wait", 1.0],
+  ["jump", 3],
+  ["run", 1, 0.8],
+  ["run", -1, 0.8],
+  ["glasses", "none"],
+  ["wait", 0.4],
+  ["blink"],
+  ["wait", 0.5]
+]

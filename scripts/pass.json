@@ -1,0 +1,16 @@
+[
+  ["octo", "place", 3],
+  ["place", -13],
+  ["wait", 0.6],
+  ["code"],
+  ["wait", 0.3],
+  ["throw", "octo"],
+  ["octo", "hop", 1, 0.8],
+  ["octo", "pull", "safe", 8.5],
+  ["octo", "store"],
+  ["octo", "pocket", "safe"],
+  ["par", ["hop", 2], ["octo", "hop", 2]],
+  ["wait", 2],
+  ["octo", "unbanner"],
+  ["wait", 0.4]
+]

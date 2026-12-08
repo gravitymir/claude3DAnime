@@ -1,0 +1,17 @@
+[
+  ["wait", 0.6],
+  ["octo", "look", "left", 0.6],
+  ["look", "right", 0.6],
+  ["par", ["hop", 2], ["octo", "hop", 2], ["term", "hop", 2]],
+  ["octo", "highjump", "sky"],
+  ["term", "jump", 3],
+  ["glasses", 0],
+  ["wait", 0.4],
+  ["par", ["jump", 3], ["octo", "jump", 3], ["term", "jump", 3]],
+  ["octo", "blink"],
+  ["par", ["octo", "lean", "down", 1], ["look", "down-right", 1]],
+  ["term", "sleep", 2.5],
+  ["octo", "squint", 0.6],
+  ["par", ["highjump", "sky"], ["octo", "highjump", "sky"]],
+  ["wait", 0.4]
+]
