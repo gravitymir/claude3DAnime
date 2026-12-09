@@ -815,27 +815,91 @@ const mxDark = (orig, col, key = 'd', em = 0, emI = 0) => mxMat(orig, key, () =>
   transparent: orig.transparent, opacity: orig.opacity, side: orig.side}));
 const mxBasic = (orig, col, key) => mxMat(orig, key, () => new THREE.MeshBasicMaterial({color: col, transparent: orig.transparent, opacity: orig.opacity}));
 function mxInEyes(c, o) { const E = c.mxEyes || []; let p = o; while (p && p !== c.root) { if (E.includes(p)) return true; p = p.parent; } return false; }
-const MX_RULES = {
-  octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.6 ? 0xff9a9a : 0xff1a1a, 'oe' + (mxLum(m) > 0.6)), null]
-    : [mxDark(m, 0x050505, 'od'), 0x1c3a26],
-  brain: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.5 ? 0xc8ffd4 : 0x00330f, 'be' + (mxLum(m) > 0.5)), null]
-    : [mxDark(m, mxLum(m) > 0.45 ? 0x1fa046 : 0x127a32, 'bd' + (mxLum(m) > 0.45), 0x22ff66, 0.45), 0xa8ffbc],
-  clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0x39ff6a, 'ce'), null] : [mxDark(m, 0x07160c, 'cd'), 0x39ff6a],
+const mxStd = (orig, col, key, metal, rough, em = 0) => mxMat(orig, key, () => new THREE.MeshStandardMaterial({color: col, metalness: metal, roughness: rough,
+  emissive: em, transparent: orig.transparent, opacity: orig.opacity, side: orig.side}));
+const mxGlass = (orig, col, key, op) => mxMat(orig, key, () => new THREE.MeshLambertMaterial({color: col, emissive: col, emissiveIntensity: 0.15,
+  transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide}));
+const mxLight = m => mxLum(m) > 0.55;
+// облик героев и предметов по стилю: rule(c, o, m) → [материал, цвет рёбер]; brainGlow — цвет щели между полушариями
+const HERO_LOOKS = {
+  // матрица: осьминожек чёрный с красными глазами, Мозг светится зелёным, Клод тёмный с ярко-зелёными рёбрами
+  matrix: {
+    octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLight(m) ? 0xff9a9a : 0xff1a1a, 'm-oe' + mxLight(m)), null] : [mxDark(m, 0x050505, 'm-od'), 0x1c3a26],
+    brain: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.5 ? 0xc8ffd4 : 0x00330f, 'm-be' + (mxLum(m) > 0.5)), null]
+      : [mxDark(m, mxLum(m) > 0.45 ? 0x1fa046 : 0x127a32, 'm-bd' + (mxLum(m) > 0.45), 0x22ff66, 0.45), 0xa8ffbc],
+    clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0x39ff6a, 'm-ce'), null] : [mxDark(m, 0x07160c, 'm-cd'), 0x39ff6a],
+    prop: (o, m) => [mxDark(m, mxLight(m) ? 0x0c2414 : 0x06120a, 'm-p' + mxLight(m)), 0x9dffb5],
+    glow: [0x7dffa0, 0x22ff66],
+  },
+  // киберпанк: тёмное стекло с неоном — Клод с розовыми рёбрами и голубыми глазами, Мозг фиолетовый светящийся,
+  // осьминожек тёмный с голубыми рёбрами и розовыми глазами, предметы — тёмно-фиолетовые с голубым неоном
+  cyber: {
+    octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLight(m) ? 0xffc2f0 : 0xff3ccd, 'c-oe' + mxLight(m)), null] : [mxDark(m, 0x0d0618, 'c-od'), 0x5fe8ff],
+    brain: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.5 ? 0xe8f9ff : 0x1a0830, 'c-be' + (mxLum(m) > 0.5)), null]
+      : [mxDark(m, mxLum(m) > 0.45 ? 0x7a3cff : 0x5420c0, 'c-bd' + (mxLum(m) > 0.45), 0x9b5cff, 0.5), 0xff3ccd],
+    clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0x5fe8ff, 'c-ce'), null] : [mxDark(m, 0x1a0830, 'c-cd', 0xff3ccd, 0.12), 0xff3ccd],
+    prop: (o, m) => [mxDark(m, mxLight(m) ? 0x24104a : 0x140828, 'c-p' + mxLight(m)), 0x5fe8ff],
+    glow: [0xff7ae0, 0xff3ccd],
+  },
+  // гальваника: всё в металлических покрытиях — Клод медный, Мозг в розовом золоте, осьминожек хромовый,
+  // предметы — оцинкованная сталь; глаза остаются тёмными, рёбер нет (металл отражает «комнату»)
+  galv: {
+    octo: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxStd(m, mxLight(m) ? 0xe8ecf2 : 0x8e949c, 'g-o' + mxLight(m), 0.95, 0.18), null],
+    brain: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxStd(m, mxLum(m) > 0.45 ? 0xe0a58a : 0xc0806a, 'g-b' + (mxLum(m) > 0.45), 0.9, 0.3), null],
+    clawd: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxStd(m, 0xd07a4a, 'g-c', 0.92, 0.28), null],
+    prop: (o, m) => [mxStd(m, mxLight(m) ? 0xc4cad2 : 0x9aa1aa, 'g-p' + mxLight(m), 0.85, 0.35), null],
+  },
+  // рентген: от Мозга остаются одни глаза; осьминожек — мультяшное привидение под белой простынёй с чёрными дырками-глазами;
+  // Клод — прозрачный, внутри виден скелет из косточек; предметы — полупрозрачное серое стекло со светлыми рёбрами
+  xray: {
+    octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0x050505, 'x-oe'), null] : [mxDark(m, 0xf4f6fa, 'x-o', 0xdfe8f5, 0.25), null],
+    brain: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxMat(m, 'x-b0', () => new THREE.MeshBasicMaterial({visible: false})), null],
+    clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0xeef5ff, 'x-ce'), null] : [mxGlass(m, 0xa8b2bc, 'x-c', 0.22), 0xdfeaf5],
+    prop: (o, m) => [mxGlass(m, 0x9aa4ae, 'x-p', 0.28), 0xcfdbe8],
+    extra: c => { if (c.kind === 'clawd') xraySkeleton(c); },
+  },
+  // станция: обшивка — матовые панели с тёмными швами; глаза светятся тёплым, как окна станции;
+  // Клод в сигнальном красном, Мозг — светлый корпус, осьминожек — тёмно-серый
+  station: {
+    octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLight(m) ? 0xfff4d0 : 0xffd27a, 's-oe' + mxLight(m)), null] : [mxDark(m, mxLight(m) ? 0x8a8f96 : 0x4c5057, 's-o' + mxLight(m)), 0x1c1e22],
+    brain: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.5 ? 0xffe8a5 : 0x2a2418, 's-be' + (mxLum(m) > 0.5)), null] : [mxDark(m, mxLum(m) > 0.45 ? 0xb4b9c0 : 0x8f949b, 's-b' + (mxLum(m) > 0.45)), 0x2c2f34],
+    clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0xffe8a5, 's-ce'), null] : [mxDark(m, 0xb0574b, 's-c'), 0x2c2f34],
+    prop: (o, m) => [mxDark(m, mxLight(m) ? 0xa3a8af : 0x7a7f86, 's-p' + mxLight(m)), 0x2c2f34],
+    glow: [0xffe8a5, 0xffc860],
+  },
 };
+const HERO = HERO_LOOKS[(Q.get('style') || 'galv').toLowerCase()] || null;   // оригинал (kicad) — герои свои обычные
 const mxProp = (o, m) => {
   if (m.isMeshBasicMaterial) return [null, null];                        // лучи, вспышки, радуга, надписи — как есть
-  return [mxDark(m, mxLum(m) > 0.55 ? 0x0c2414 : 0x06120a, 'p' + (mxLum(m) > 0.55)), 0x9dffb5];
+  return HERO.prop(o, m);
 };
-function mxBrainGlow(c) {                                                // светящаяся щель между полушариями
-  const H = c.bodyH, m = new THREE.MeshBasicMaterial({color: 0x7dffa0, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending});
+// скелет Клода для рентгена: позвоночник, три ребра, косточки в ручках и ножках — «косточки» с шишечками на концах
+function xraySkeleton(c) {
+  const m = new THREE.MeshLambertMaterial({color: 0xf4f0e4, emissive: 0xfff8e8, emissiveIntensity: 0.35});
+  const bone = (parent, len, axis, x, y, z) => {                         // стержень + по две шишечки на каждом конце
+    const g = new THREE.Group(); g.position.set(x, y, z); g.userData.mx = 1;
+    const sh = axis === 'x' ? box(len, 0.32, 0.32, m) : axis === 'y' ? box(0.32, len, 0.32, m) : box(0.32, 0.32, len, m); g.add(sh);
+    for (const e of [-1, 1]) for (const k of [-1, 1]) {
+      const n = box(0.36, 0.36, 0.36, m), h = e * len / 2, off = k * 0.2;
+      n.position.set(axis === 'x' ? h : off, axis === 'y' ? h : (axis === 'x' ? off : 0), axis === 'z' ? h : (axis === 'y' ? off : 0)); g.add(n);
+    }
+    g.traverse(o => { o.userData.mx = 1; }); parent.add(g); return g;
+  };
+  bone(c.bodyG, 3.6, 'y', 0, 2.5, 0);                                    // позвоночник
+  for (const [y, w] of [[1.3, 4.6], [2.5, 5.4], [3.7, 4.6]]) bone(c.bodyG, w, 'x', 0, y, 0);   // рёбра
+  (c.arms || []).forEach(a => bone(a, 2.2, 'z', 0, 0, 0));               // в ручках
+  (c.legs || []).forEach(l => bone(l, 0.7, 'y', 0, -0.5, 0));            // в ножках
+}
+function mxBrainGlow(c, [c1, c2]) {                                     // светящаяся щель между полушариями
+  const H = c.bodyH, m = new THREE.MeshBasicMaterial({color: c1, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending});
   const slit = box(0.45, H * 0.55, 5.2, m); slit.position.set(0, H * 0.82, 0); slit.userData.mx = 1; c.bodyG.add(slit);
-  const halo = box(1.4, H * 0.4, 5.6, new THREE.MeshBasicMaterial({color: 0x22ff66, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending}));
+  const halo = box(1.4, H * 0.4, 5.6, new THREE.MeshBasicMaterial({color: c2, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending}));
   halo.position.set(0, H * 0.95, 0); halo.userData.mx = 1; c.bodyG.add(halo);
   const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 3.2); m.opacity = 0.55 + 0.4 * k; halo.material.opacity = 0.12 + 0.2 * k; requestAnimationFrame(step); }; step();
 }
 // свечение, как в 3D kroute: UnrealBloom поверх сцены (только в «матрице»; &bloom=0 — без него)
 function draw() {
-  if (MATRIX && Object.values(chars).some(c => !c.mxDone)) { MX.t = 1; mxSweep(0); }   // новый герой — сразу в стиле, до первого кадра
+  if (HERO && Q.get('heroes') !== '0' && Object.values(chars).some(c => !c.mxDone)) { MX.t = 1; mxSweep(0); }   // новый герой — сразу в стиле, до первого кадра
   if (MX.comp) MX.comp.render(); else renderer.render(scene, cam); }
 async function mxBloom() {
   if (!LOOK || !LOOK.bloom || Q.get('bloom') === '0') return;
@@ -1255,9 +1319,10 @@ function mxSweep(dt) {
   if ((MX.t += dt) < 0.25) return; MX.t = 0;
   const roots = new Map(Object.values(chars).map(c => [c.root, c]));
   for (const c of Object.values(chars)) if (!c.mxDone && c.root) {     // сам герой — один раз, сразу после создания
-    c.mxDone = true; const R = MX_RULES[c.kind];
+    c.mxDone = true; const R = HERO[c.kind];
     mxApply(c.root, (o, m) => R ? R(c, o, m) : mxProp(o, m));
-    if (c.kind === 'brain') mxBrainGlow(c);
+    if (c.kind === 'brain' && HERO.glow) mxBrainGlow(c, HERO.glow);
+    if (HERO.extra) HERO.extra(c);
   }
   for (const o of scene.children) {                                     // всё, что появилось потом (одеяла, коктейли, облака, кресло…)
     if (o === BOARD.g || o === cam || o.isLight) continue;
@@ -1492,7 +1557,7 @@ function updateProps(dt) {
   skyStep(dt);
   perchStep(dt);
   try { dayStep(dt); } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
-  if (MATRIX) mxSweep(dt);
+  if (HERO && Q.get('heroes') !== '0') mxSweep(dt);
   styleSky();
   camViewStep(dt);   // TL объявлен ниже
   bundle.update(dt);
