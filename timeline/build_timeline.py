@@ -72,6 +72,13 @@ BREAK = re.compile(r"несвязных цепей: (\d+)")
 HASH = re.compile(r"^\[?(?:\w+ )?([0-9a-f]{7,})\]? ", re.M)
 
 
+def question(text):
+    """Вопрос в конце ответа Клода (последнее предложение с «?» в последних 400 знаках) или пусто."""
+    tail = re.sub(r"```.*?```", " ", text or "", flags=re.S)[-400:]
+    qs = re.findall(r"[^.!?\n]*\?", tail)
+    return clean(qs[-1].strip(" *-"), 300) if qs else ""
+
+
 def text_of(content):
     if isinstance(content, str):
         return content
@@ -98,6 +105,7 @@ def scan_session(path, match):
     sess = {"id": None, "title": None, "first": None, "last": None, "cost_usd": None, "file": path}
     events, turn, turn_hit = [], [], False
     pending = {}                                   # tool_use_id -> (t, name, input)
+    said = ""                                      # последний текст Клода в этом сеансе: был ли там вопрос
 
     def flush():
         nonlocal turn, turn_hit
@@ -162,10 +170,17 @@ def scan_session(path, match):
                     body = re.sub(r"<system-reminder>.*?</system-reminder>", "", body, flags=re.S).strip()
                     if body:
                         flush()
-                        turn.append({"t": t, "kind": "request", "text": clean(body, 1500)})
+                        ev = {"t": t, "kind": "request", "text": clean(body, 1500)}
+                        q = question(said)
+                        if q:
+                            ev["asked"] = q                # развилка: Клод спросил, человек ответил
+                        turn.append(ev)
+                        said = ""
                 continue
             if ty == "assistant":
                 for x in msg.get("content") or []:
+                    if isinstance(x, dict) and x.get("type") == "text" and x.get("text", "").strip():
+                        said = x["text"]
                     if isinstance(x, dict) and x.get("type") == "tool_use":
                         inp = x.get("input") or {}
                         pending[x.get("id")] = (t, x.get("name"), inp)
@@ -185,6 +200,12 @@ def tool_events(t_res, tu, res, match):
     if name == "SendUserFile":
         out.append({"t": t, "kind": "show", "files": [os.path.basename(p) for p in inp.get("files", [])],
                     "text": clean(inp.get("caption", ""), 300), "tool_hit": False})
+        return out
+    if name == "AskUserQuestion":                  # вопрос с кнопками: ответ человека — тоже развилка
+        qs = inp.get("questions") or [{}]
+        picked = re.findall(r'"=\s*"(.*?)"(?:\s*(?:,|\.|$|\n|user notes))', res, flags=re.S)
+        out.append({"t": t_res, "kind": "request", "asked": clean(qs[0].get("question", ""), 300),
+                    "text": clean("; ".join(picked) if picked else res, 1500), "tool_hit": False})
         return out
     if name == "SendMessage":
         out.append({"t": t, "kind": "send", "to": inp.get("to", ""), "text": clean(inp.get("message", ""), 1500),
@@ -281,7 +302,7 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--glb", action="store_true", help="собрать плату в 3D на каждую версию (kroute glb)")
     ap.add_argument("--kroute", default=None)
-    ap.add_argument("--style", default="galv")
+    ap.add_argument("--style", default="galv", help="стиль kroute: galv (папка boards/), иначе boards-<стиль>/")
     a = ap.parse_args()
     repo = os.path.abspath(a.repo)
     name = os.path.basename(repo.rstrip("\\/"))
@@ -342,7 +363,7 @@ def main():
     events = uniq
 
     if a.glb:
-        board_glbs(repo, a.pcb, commits, os.path.join(os.path.dirname(out), "boards", name),
+        board_glbs(repo, a.pcb, commits, os.path.join(os.path.dirname(out), "boards" if a.style == "galv" else "boards-" + a.style, name),
                    a.kroute or newest_kroute(), a.style)
 
     # версия платы на момент события - чтобы сцена знала, какую плату показывать
