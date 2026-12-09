@@ -14,6 +14,33 @@
   #rec.on { display: block; }
   #log { position: absolute; right: 14px; bottom: 10px; color: #8a90b0; }
   kbd { background: #20253c; border: 1px solid #3a4060; border-radius: 3px; padding: 0 4px; font: 12px monospace; }
+  #vcube { position: fixed; right: 52px; top: 170px; width: 120px; height: 120px; z-index: 5; user-select: none; }
+  #vcube canvas { width: 120px; height: 120px; cursor: pointer; }
+  #vcube button { position: absolute; width: 26px; height: 26px; padding: 0; background: rgba(22,27,34,.85); color: #9aa4b2;
+    border: 1px solid #30363d; border-radius: 6px; font-size: 12px; line-height: 1; cursor: pointer; }
+  #vcube button:hover { color: #58a6ff; border-color: #58a6ff; }
+  #vcube [data-act=home] { left: -34px; top: -6px; } #vcube [data-act=left] { left: -34px; top: 47px; }
+  #vcube [data-act=right] { right: -34px; top: 47px; } #vcube [data-act=up] { left: 47px; top: -34px; }
+  #vcube [data-act=down] { left: 47px; bottom: -34px; }
+  #vcube [data-act=top] { right: -34px; top: -6px; } #vcube [data-act=bottom] { right: -34px; bottom: -6px; }
+  #vcube [data-act=spin] { left: -34px; bottom: -6px; font-size: 15px; }
+  #vcube.cyber canvas { filter: drop-shadow(0 0 5px #ff3ccdaa) drop-shadow(0 0 10px #5fe8ff55); }
+  #vcube.cyber button { background: rgba(26,8,48,.85); color: #5fe8ff; border-color: #ff3ccd88; box-shadow: 0 0 6px #ff3ccd55; }
+  #vcube.galv button { background: linear-gradient(135deg, #e9edf2, #9aa1aa); color: #2c3036; border-color: #6c727b; }
+  #vcube.galv button:hover { background: linear-gradient(135deg, #f6e2a6, #c9a24e); color: #2c2410; border-color: #7d6121; }
+  #vcube.xray button { background: rgba(20,24,30,.7); color: #dfeaf5; border-color: #8f99a466; }
+  #vcube.station button { background: linear-gradient(135deg, #8d9299, #4c5057); color: #ffe8a5; border-color: #2c2f34; }
+  #vcube.matrix canvas { filter: drop-shadow(0 0 5px #3cff7899); }
+  #vcube.matrix button { background: rgba(0,10,4,.88); color: #3cff78; border-color: #3cff7866; box-shadow: 0 0 6px #3cff7844; }
+  #vcube.matrix button:hover { color: #d8ffe0; border-color: #3cff78; box-shadow: 0 0 10px #3cff78; }
+  #stylebar { position: fixed; right: 20px; bottom: 44px; z-index: 6; font: 13px system-ui, sans-serif; }
+  #stylebar .sb { background: rgba(22,27,34,.9); color: #e6edf3; border: 1px solid #58a6ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+  #stylebar .menu { position: absolute; right: 0; bottom: 38px; width: 300px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 6px; }
+  #stylebar .menu button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 10px; background: #1c2129; color: #e6edf3;
+    border: 1px solid #30363d; border-radius: 8px; cursor: pointer; font: inherit; }
+  #stylebar .menu button small { display: block; color: #8b949e; font-size: 11px; margin-top: 2px; }
+  #stylebar .menu button:hover { border-color: #58a6ff; }
+  #stylebar .menu button.sel { border-color: #3cff78; box-shadow: 0 0 8px #3cff7855; }
 </style>
 </head>
 <body>
@@ -34,7 +61,7 @@
 // ---------- параметры из адреса: ?w=1280&h=720&bg=pcb|green|dark&script=[...]&rec=1
 const Q = new URLSearchParams(location.search);
 const MATRIX = Q.get('style') === 'matrix' || /matrix/.test(Q.get('timeline') || '');
-if (MATRIX) setTimeout(() => mxBloom().catch(e => console.warn('bloom', e)), 0);   // стиль «матрица»: тёмно-зелёное небо и зелёный дождь символов
+setTimeout(() => mxBloom().catch(e => console.warn('bloom', e)), 0);   // стиль «матрица»: тёмно-зелёное небо и зелёный дождь символов
 const W = +Q.get('w') || 1280, H = +Q.get('h') || 720;
 document.documentElement.style.setProperty('--ar', W / H);
 
@@ -63,7 +90,7 @@ const camPan = new THREE.Vector3();
   const home = new THREE.Vector3(30, 26, 40); let drag = null;
   addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });          // без автопрокрутки браузера
   addEventListener('pointerdown', e => {
-    if (e.target.tagName !== 'CANVAS' || (e.button !== 0 && e.button !== 1)) return;
+    if (e.target.tagName !== 'CANVAS' || e.target.id === 'vcCanvas' || (e.button !== 0 && e.button !== 1)) return;
     drag = {x: e.clientX, y: e.clientY, pan: e.button === 1 && e.shiftKey, w: e.target.clientWidth || innerWidth};
   });
   addEventListener('pointerup', () => { drag = null; });
@@ -77,15 +104,123 @@ const camPan = new THREE.Vector3();
       return;
     }
     const r = CAM_OFF.length(); let az = Math.atan2(CAM_OFF.x, CAM_OFF.z), el = Math.asin(CAM_OFF.y / r);
-    az -= dx * 0.008; el = Math.max(0.12, Math.min(1.45, el + dy * 0.006));
+    az -= dx * 0.008; el = Math.max(-1.5, Math.min(1.5, el + dy * 0.006)); CAMV.spin = false; CAMV.anim = null;
     CAM_OFF.set(Math.sin(az) * Math.cos(el) * r, Math.sin(el) * r, Math.cos(az) * Math.cos(el) * r);
   });
   addEventListener('wheel', e => { camUser = Math.max(0.35, Math.min(3.5, camUser * Math.exp(-e.deltaY * 0.0012))); }, {passive: true});
-  addEventListener('dblclick', () => { CAM_OFF.copy(home); camUser = 1; camPan.set(0, 0, 0); });
+  addEventListener('dblclick', e => { if (e.target.tagName !== 'CANVAS' || e.target.id === 'vcCanvas') return; CAM_OFF.copy(home); camUser = 1; camPan.set(0, 0, 0); });
+  window.camHome = home;
 }
 
+// ---------- куб вида (как в kroute live): свой маленький рендер в углу; полёт камеры к виду
+const CAMV = {anim: null, spin: false};
+function camPose() { const r = CAM_OFF.length(); return {az: Math.atan2(CAM_OFF.x, CAM_OFF.z) * 180 / Math.PI, el: Math.asin(CAM_OFF.y / r) * 180 / Math.PI, r}; }
+function camFly(az, el, home) {
+  CAMV.spin = false; const p = camPose();
+  CAMV.anim = {a0: p.az, da: ((az - p.az) % 360 + 540) % 360 - 180, e0: p.el, e1: Math.max(-86, Math.min(86, el)), r: p.r, t: 0, home};
+  if (home) { camUser = 1; camPan.set(0, 0, 0); }
+}
+function camViewStep(dt) {
+  const a = CAMV.anim, rad = Math.PI / 180;
+  if (a) { a.t = Math.min(1, a.t + dt / 0.3); const e = a.t * (2 - a.t), az = (a.a0 + a.da * e) * rad, el = (a.e0 + (a.e1 - a.e0) * e) * rad;
+    CAM_OFF.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(a.r); if (a.t >= 1) CAMV.anim = null; }
+  else if (CAMV.spin) CAM_OFF.applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * Math.PI * 2 / 40);     // оборот за 40 с
+  if (CAMV.cube) CAMV.cube.render();
+}
+function viewCube(style) {
+  if (Q.get('cube') === '0') return;
+  const st = {matrix: 'matrix', cyber: 'cyber', xray: 'xray', station: 'station', kicad: 'kicad'}[style] || 'galv';
+  const box = document.createElement('div'); box.id = 'vcube'; box.className = st;
+  box.innerHTML = '<canvas id="vcCanvas" width="240" height="240" title="куб вида: грань — вид по оси, ребро и угол — наискосок"></canvas>' +
+    [['home', '⌂', 'вид наискосок'], ['top', '◩', 'вид сверху'], ['bottom', '◪', 'вид снизу'], ['spin', '⟳', 'вращать'], ['left', '◀', 'влево на 45°'],
+     ['right', '▶', 'вправо на 45°'], ['up', '▲', 'наклонить вверх на 45°'], ['down', '▼', 'наклонить вниз на 45°']].map(([a, t, h]) => `<button data-act="${a}" title="${h}">${t}</button>`).join('');
+  document.body.appendChild(box);
+  const cv = box.querySelector('canvas'), R2 = new THREE.WebGLRenderer({canvas: cv, alpha: true, antialias: true});
+  R2.setPixelRatio(1); R2.setSize(240, 240, false); R2.outputEncoding = THREE.sRGBEncoding;
+  const sc = new THREE.Scene(), cm = new THREE.OrthographicCamera(-1.75, 1.75, 1.75, -1.75, 0.1, 10);
+  const A = 1, S = A - 0.42, P = [], UV = [], G = [];
+  const push = (mi, pts, uvs) => { G.push({start: P.length / 3, count: pts.length / 3, mi}); P.push(...pts); UV.push(...uvs); };
+  const quad = (mi, a, b, c, d, flip) => { const uv = flip ? [[1, 0], [0, 0], [0, 1], [1, 1]] : [[0, 0], [1, 0], [1, 1], [0, 1]];
+    push(mi, [...a, ...b, ...c, ...a, ...c, ...d], [...uv[0], ...uv[1], ...uv[2], ...uv[0], ...uv[2], ...uv[3]]); };
+  const outward = (pts, c) => { const [a, b, d] = pts, u = b.map((x, i) => x - a[i]), v = d.map((x, i) => x - a[i]);
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; return n[0] * c[0] + n[1] * c[1] + n[2] * c[2] >= 0; };
+  quad(0, [A, -S, -S], [A, S, -S], [A, S, S], [A, -S, S]); quad(1, [-A, S, -S], [-A, -S, -S], [-A, -S, S], [-A, S, S]);
+  quad(2, [S, A, -S], [-S, A, -S], [-S, A, S], [S, A, S]); quad(3, [-S, -A, -S], [S, -A, -S], [S, -A, S], [-S, -A, S]);
+  quad(4, [-S, -S, A], [S, -S, A], [S, S, A], [-S, S, A]); quad(5, [-S, S, -A], [S, S, -A], [S, -S, -A], [-S, -S, -A], true);
+  for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) {
+    const k = 3 - i - j, pt = (iv, jv, kv) => { const p = [0, 0, 0]; p[i] = iv; p[j] = jv; p[k] = kv; return p; };
+    for (const si of [1, -1]) for (const sj of [1, -1]) { const q = [pt(A * si, S * sj, -S), pt(A * si, S * sj, S), pt(S * si, A * sj, S), pt(S * si, A * sj, -S)];
+      outward(q, pt(si, sj, 0)) ? quad(6 + k, ...q) : quad(6 + k, q[0], q[3], q[2], q[1]); }
+  }
+  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
+    const t = [[A * sx, S * sy, S * sz], [S * sx, A * sy, S * sz], [S * sx, S * sy, A * sz]];
+    push(9, outward(t, [sx, sy, sz]) ? t.flat() : [...t[0], ...t[2], ...t[1]], [0, 0, 1, 0, 0.5, 1]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(UV), 2));
+  for (const g of G) geo.addGroup(g.start, g.count, g.mi);
+  geo.rotateX(-Math.PI / 2);                                         // собран с Z вверх, плата смотрит вверх по +y
+  const canvasMat = draw => { const c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d'));
+    const tx = new THREE.CanvasTexture(c); tx.encoding = THREE.sRGBEncoding; return new THREE.MeshBasicMaterial({map: tx}); };
+  const solid = hex => new THREE.MeshBasicMaterial({color: hex});
+  const letter = (x, ch, fill, glow) => { x.font = 'bold 92px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    if (glow) { x.shadowColor = glow; x.shadowBlur = 14; } x.fillStyle = fill; x.fillText(ch, 64, 70); x.shadowBlur = 0; };
+  const L = ['R', 'L', 'B', 'F', 'T', 'D'];
+  const looks = {
+    matrix: [L.map(ch => canvasMat(x => { x.fillStyle = '#010a04'; x.fillRect(0, 0, 128, 128);
+        let r = 5; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647; x.font = '11px monospace'; x.textAlign = 'center';
+        for (let cx = 6; cx < 128; cx += 11) for (let cy = 10; cy < 128; cy += 13) if (rnd() < 0.45) { x.fillStyle = `rgba(40,255,110,${0.1 + rnd() * 0.3})`; x.fillText('ｱｶｻﾀﾅﾊﾏﾔﾗ01'[Math.floor(rnd() * 11)], cx, cy); }
+        x.strokeStyle = '#3cff78'; x.lineWidth = 3; x.strokeRect(5, 5, 118, 118); letter(x, ch, '#c8ffd6', '#3cff78'); })),
+      [0x1f8f45, 0x3cff78, 0x0f5a2a, 0x02120a], 0x3cff78],
+    cyber: [L.map(ch => canvasMat(x => { x.fillStyle = '#1a0830'; x.fillRect(0, 0, 128, 128); x.strokeStyle = '#ff3ccd'; x.lineWidth = 5; x.strokeRect(9, 9, 110, 110); letter(x, ch, '#bff7ff', '#5fe8ff'); })),
+      [0xff3ccd, 0x5fe8ff, 0x9b5cff, 0x2a0d3f], 0xff3ccd],
+    galv: [L.map(ch => canvasMat(x => { const gr = x.createLinearGradient(0, 0, 128, 128); gr.addColorStop(0, '#eef1f5'); gr.addColorStop(0.45, '#b4bac2'); gr.addColorStop(1, '#8e949c');
+        x.fillStyle = gr; x.fillRect(0, 0, 128, 128); letter(x, ch, '#3a3e45'); })), [0xc46a3c, 0x6aa84f, 0x3f6fd0, 0xc9a24e], 0x4a4f57],
+    station: [L.map(ch => canvasMat(x => { x.fillStyle = '#9a9fa6'; x.fillRect(0, 0, 128, 128); letter(x, ch, '#2e3136'); })), [0xb0574b, 0x5d9468, 0x5873a8, 0x6a6e75], 0x2c2f34],
+    xray: [L.map(ch => canvasMat(x => { x.fillStyle = '#3a4048'; x.fillRect(0, 0, 128, 128); x.strokeStyle = '#dce8f5'; x.lineWidth = 3; x.strokeRect(6, 6, 116, 116); letter(x, ch, '#eef5ff', '#cfe4ff'); })),
+      [0xb8c2cc, 0x8f99a4, 0x6b747e, 0xd5dde6], 0xdfeaf5],
+    kicad: [L.map(ch => canvasMat(x => { x.fillStyle = '#e8eaee'; x.fillRect(0, 0, 128, 128); letter(x, ch, '#2b2e35'); })), [0xd9534f, 0x4cbb5c, 0x4d7dff, 0xcfd4de], 0x596070],
+  }[st];
+  const mats = [...looks[0], ...looks[1].map(solid)];
+  mats.forEach(m => Object.assign(m, {polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
+  const mesh = new THREE.Mesh(geo, mats); sc.add(mesh);
+  sc.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.LineBasicMaterial({color: looks[2]})));
+  const ray = new THREE.Raycaster();
+  cv.addEventListener('click', e => {
+    const r = cv.getBoundingClientRect(); ray.setFromCamera({x: (e.clientX - r.left) / r.width * 2 - 1, y: -((e.clientY - r.top) / r.height * 2 - 1)}, cm);
+    const hit = ray.intersectObject(mesh)[0]; if (!hit) return;
+    const p = hit.point, sg = v => Math.abs(v) > 0.56 ? Math.sign(v) : 0, sx = sg(p.x), sy = sg(p.y), sz = sg(p.z), deg = 180 / Math.PI;
+    if (!sx && !sz) camFly(sy > 0 ? 0 : 180, sy > 0 ? 86 : -86); else camFly(Math.atan2(sx, sz) * deg, Math.atan2(sy, Math.hypot(sx, sz)) * deg);
+  });
+  box.addEventListener('click', e => {
+    const act = e.target.dataset && e.target.dataset.act; if (!act) return; const p = camPose(), H = window.camHome;
+    const hp = {az: Math.atan2(H.x, H.z) * 180 / Math.PI, el: Math.asin(H.y / H.length()) * 180 / Math.PI};
+    if (act === 'spin') { if (CAMV.spin) CAMV.spin = false; else { camFly(hp.az, hp.el, true); setTimeout(() => CAMV.spin = true, 320); } }
+    else if (act === 'home') camFly(hp.az, hp.el, true);
+    else if (act === 'top') camFly(0, 86); else if (act === 'bottom') camFly(180, -86);
+    else if (act === 'left') camFly(p.az - 45, p.el); else if (act === 'right') camFly(p.az + 45, p.el);
+    else if (act === 'up') camFly(p.az, p.el + 45); else if (act === 'down') camFly(p.az, p.el - 45);
+  });
+  CAMV.cube = {render() { const d = CAM_OFF.clone().normalize(); cm.position.copy(d).multiplyScalar(4); cm.up.copy(cam.up); cm.lookAt(0, 0, 0); R2.render(sc, cm);
+    const b = box.querySelector('[data-act=spin]'); b.textContent = CAMV.spin ? '⏸' : '⟳'; }};
+}
+viewCube(Q.get('style') || 'galv');
+// переключатель стиля, как «🎨 Стиль ▾» в kroute live: страница открывается заново с &style=…
+{
+  const NAMES = [['kicad', '🟩 Оригинал', 'зелёная плата и цвета деталей, как в 3D-виде KiCad'], ['cyber', '🌆 Киберпанк', 'фиолетовый текстолит, неоновые дорожки, светящиеся отверстия'],
+    ['galv', '🔩 Гальваника', 'оцинкованная сталь, никелевые дорожки, золотые площадки; детали в меди, латуни, хроме'], ['xray', '🩻 Рентген', 'серые тона, медь обеих сторон насквозь, детали полупрозрачные'],
+    ['station', '🛰 Станция', 'серая обшивка космической станции, окна светятся тёплым; вокруг космос'], ['matrix', '🟩 Матрица', 'чёрная плата, зелёный люминофор; вокруг дождь символов и белые кролики']];
+  const cur = (Q.get('style') || 'galv').toLowerCase(), bar = document.createElement('div'); bar.id = 'stylebar';
+  bar.innerHTML = `<button class="sb">🎨 ${(NAMES.find(n => n[0] === cur) || NAMES[2])[1].replace(/^\S+\s/, '')} ▾</button><div class="menu" hidden>` +
+    NAMES.map(([k, t, d]) => `<button data-style="${k}" class="${k === cur ? 'sel' : ''}">${t}<small>${d}</small></button>`).join('') + '</div>';
+  document.body.appendChild(bar);
+  const menu = bar.querySelector('.menu');
+  bar.querySelector('.sb').onclick = () => { menu.hidden = !menu.hidden; };
+  menu.onclick = e => { const b = e.target.closest('[data-style]'); if (!b) return; const u = new URL(location.href); u.searchParams.set('style', b.dataset.style); location.href = u.href; };
+}
 const hemi = new THREE.HemisphereLight(0xffffff, 0x2a2440, 0.75); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 0.55);
+const sun2 = new THREE.DirectionalLight(0xffffff, 0); sun2.position.set(-1, -1.5, -1); scene.add(sun2);   // подсветка снизу, как d2 в kroute
 sun.position.set(6, 14, 9);
 scene.add(sun);
 
@@ -159,7 +294,7 @@ async function loadBoard(url) {
   if (BOARD.g) scene.remove(BOARD.g);
   BOARD.g = g; BOARD.url = url; BOARD.parts = {}; BOARD.spots = {};
   scene.add(g);
-  if (!scene.environment) {
+  if (!scene.environment && (!LOOK || LOOK.room)) {
     // металл гальваники без окружения чёрный — даём мягкую «комнату» для отражений
     const pm = new THREE.PMREMGenerator(renderer);
     scene.environment = pm.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
@@ -703,46 +838,418 @@ function draw() {
   if (MATRIX && Object.values(chars).some(c => !c.mxDone)) { MX.t = 1; mxSweep(0); }   // новый герой — сразу в стиле, до первого кадра
   if (MX.comp) MX.comp.render(); else renderer.render(scene, cam); }
 async function mxBloom() {
-  if (!MATRIX || Q.get('bloom') === '0') return;
+  if (!LOOK || !LOOK.bloom || Q.get('bloom') === '0') return;
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
   for (const f of ['shaders/CopyShader.js', 'shaders/LuminosityHighPassShader.js', 'shaders/GammaCorrectionShader.js',
     'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js', 'postprocessing/ShaderPass.js', 'postprocessing/UnrealBloomPass.js']) await loadScript(CDN + f);
   const size = renderer.getSize(new THREE.Vector2()), comp = new THREE.EffectComposer(renderer);
   comp.setSize(size.x, size.y);
   comp.addPass(new THREE.RenderPass(scene, cam));
-  comp.addPass(new THREE.UnrealBloomPass(size, +(Q.get('bloom') || 0.6), 0.2, 0.68));
+  comp.addPass(new THREE.UnrealBloomPass(size, +(Q.get('bloom') || 0.6), 0.35, LOOK.bloom));
   comp.addPass(new THREE.ShaderPass(THREE.GammaCorrectionShader));   // рендер в буфер — без sRGB, кодируем в конце
   MX.comp = comp;
 }
-// дождь символов в объёме: колонки-полоски (голова почти белая, след гаснет вверх) падают вокруг платы, повёрнуты к камере
-function mxRainTex() {
-  const cv = document.createElement('canvas'), F = 32, N = 28; cv.width = F; cv.height = F * N;
-  const x = cv.getContext('2d'), CH = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789Z:+-*';
-  x.font = 'bold ' + (F - 4) + 'px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  for (let i = 0; i < N; i++) { const k = i / (N - 1);                  // сверху — тускло, внизу — голова
-    x.fillStyle = i === N - 1 ? 'rgba(225,255,230,1)' : 'rgba(40,255,110,' + (0.06 + 0.8 * k ** 2) + ')';
-    x.fillText(CH[Math.floor(Math.random() * CH.length)], F / 2, i * F + F / 2); }
-  const t = new THREE.CanvasTexture(cv); t.minFilter = THREE.LinearFilter; return t;
-}
-function mxRain(dt) {                                  // фон: колонки висят у дальней стенки кадра (как солнце), за всем остальным
-  if (Q.get('rain') === '0') return;
-  if (!MX.rain) {
-    const texs = Array.from({length: 8}, mxRainTex), cols = [];
-    for (let i = 0; i < 110; i++) {
-      const far = Math.random(), m = new THREE.MeshBasicMaterial({map: texs[i % 8], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        opacity: 0.25 + 0.6 * (1 - far)});
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 28), m); mesh.renderOrder = -10;
-      mesh.userData = {mx: 1, x: Math.random() * 2.2 - 1.1, y: Math.random() * 3 - 1.5, s: 0.028 - 0.014 * far, v: 0.12 + 0.25 * (1 - far) + Math.random() * 0.1};
-      mesh.position.z = -1050 - far * 100; cam.add(mesh); cols.push(mesh);     // дальние — мельче, тусклее и медленнее
+// ---------- миры вокруг платы — те же, что в kroute live (crates/kroute/src/live.html, перенесены как есть):
+// бумага KiCad, неоновая схема киберпанка, мастерская гальваники, световой стол рентгена, космос станции, дождь матрицы
+// The world around the neon board: a faint circuit drawn on the far sphere
+// (traces with 45° bends, vias, chip outlines) - it drifts past the holes as
+// the board turns. Seeded, so the same each time.
+function v3backdrop(THREE) {
+  const W = 4096, H = 2048, cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#08030f"; g.fillRect(0, 0, W, H);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const step = 12, cols = W / step, rows = H / step;
+  const wrapX = (draw) => { draw(0); draw(-W); draw(W); };
+  // traces: runs along the grid that turn by 45°, a via at each end
+  const colors = ["rgba(255,50,205,0.10)", "rgba(90,235,255,0.07)", "rgba(150,90,255,0.11)"];
+  g.lineCap = "round"; g.lineJoin = "round";
+  for (let k = 0; k < 2600; k++) {
+    let x = Math.floor(rnd() * cols) * step, y = Math.floor((0.12 + 0.76 * rnd()) * rows) * step;
+    const pts = [[x, y]];
+    let dir = Math.floor(rnd() * 4) * 2; // 0, 2, 4, 6: along the axes
+    for (let s = 0, n = 2 + Math.floor(rnd() * 4); s < n; s++) {
+      const len = (2 + Math.floor(rnd() * 7)) * step;
+      const a = dir * Math.PI / 4;
+      x += Math.round(Math.cos(a)) * len; y += Math.round(Math.sin(a)) * len;
+      pts.push([x, y]);
+      dir = (dir + (rnd() < 0.5 ? 1 : 7)) % 8; // turn 45° left or right
+      if (dir % 2) { // a short diagonal, then back along an axis
+        const d = step * (1 + Math.floor(rnd() * 2)), b = dir * Math.PI / 4;
+        x += Math.sign(Math.round(Math.cos(b) * 10)) * d; y += Math.sign(Math.round(Math.sin(b) * 10)) * d;
+        pts.push([x, y]);
+        dir = (dir + (rnd() < 0.5 ? 1 : 7)) % 8;
+      }
     }
-    MX.rain = {cols};
+    const c = colors[k % colors.length];
+    wrapX(ox => {
+      g.strokeStyle = c; g.lineWidth = 1.5 + (k % 3) * 0.5;
+      g.beginPath(); pts.forEach(([px, py], i) => i ? g.lineTo(px + ox, py) : g.moveTo(px + ox, py)); g.stroke();
+      g.fillStyle = c;
+      for (const [px, py] of [pts[0], pts[pts.length - 1]]) { g.beginPath(); g.arc(px + ox, py, 3, 0, 7); g.fill(); }
+    });
   }
-  const k = TL.ff ? 3 : 1, hw = (cam.right - cam.left) / 2 / cam.zoom, hh = (cam.top - cam.bottom) / 2 / cam.zoom;
-  for (const m of MX.rain.cols) {
-    const u = m.userData, w = u.s * hh * 2; u.y -= u.v * dt * k;
-    if (u.y < -1 - w * 14 / hh) { u.y = 1 + w * 14 / hh + Math.random() * 0.5; u.x = Math.random() * 2.2 - 1.1; }
-    m.scale.set(w, w, 1); m.position.x = u.x * hw; m.position.y = u.y * hh;
+  // chips: outlines with pins along two or four sides
+  for (let k = 0; k < 300; k++) {
+    const w = (3 + Math.floor(rnd() * 6)) * step, h = (3 + Math.floor(rnd() * 5)) * step;
+    const x = Math.floor(rnd() * cols) * step, y = Math.floor((0.15 + 0.65 * rnd()) * rows) * step;
+    const quad = rnd() < 0.5;
+    wrapX(ox => {
+      g.strokeStyle = "rgba(170,120,255,0.12)"; g.lineWidth = 1.5; g.strokeRect(x + ox, y, w, h);
+      g.fillStyle = "rgba(255,150,60,0.08)";
+      for (let p = step / 2; p < w; p += step / 2) { g.fillRect(x + ox + p - 1.5, y - 6, 3, 5); g.fillRect(x + ox + p - 1.5, y + h + 1, 3, 5); }
+      if (quad) for (let p = step / 2; p < h; p += step / 2) { g.fillRect(x + ox - 6, y + p - 1.5, 5, 3); g.fillRect(x + ox + w + 1, y + p - 1.5, 5, 3); }
+    });
   }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.encoding = THREE.sRGBEncoding;
+  tex.anisotropy = 8;
+  return tex;
+}
+// A world drawn on the far sphere (an equirectangular canvas, seeded so the
+// same each time): `draw(g, W, H, rnd, wrapX)`; things are kept off the poles.
+// `tiles`: drawn on a tile that many times smaller each way, repeated - finer
+// detail where the camera's narrow view shows only a small part of the sphere.
+function v3sky(THREE, bg, draw, tiles = 1) {
+  const W = 4096, H = 2048, cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d");
+  const tw = W / tiles, th = H / tiles, tc = document.createElement("canvas");
+  tc.width = tw; tc.height = th;
+  const t = tc.getContext("2d");
+  t.fillStyle = bg; t.fillRect(0, 0, tw, th);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const wrapX = d => { d(0); d(-tw); d(tw); };
+  draw(t, tw, th, rnd, wrapX);
+  for (let y = 0; y < tiles; y++) for (let x = 0; x < tiles; x++) g.drawImage(tc, x * tw, y * th);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.encoding = THREE.sRGBEncoding;
+  tex.anisotropy = 8;
+  return tex;
+}
+// The original look: a schematic on drafting paper, in KiCad's schematic
+// colours (green wires, dark red symbols), faint, on the grey of the studio.
+function v3paper(THREE) {
+  return v3sky(THREE, "#9ea7b0", (g, W, H, rnd, wrapX) => {
+    const S = 16;
+    for (let x = 0; x < W; x += S) { g.fillStyle = x % (S * 5) ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.16)"; g.fillRect(x, 0, 1, H); }
+    for (let y = 0; y < H; y += S) { g.fillStyle = y % (S * 5) ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.16)"; g.fillRect(0, y, W, 1); }
+    const WIRE = "rgba(0,120,0,0.2)", SYM = "rgba(132,0,0,0.18)";
+    g.lineCap = "round"; g.lineJoin = "round";
+    // a symbol across a horizontal gap of 4 grid steps centred at (x, y)
+    const symbol = (x, y, kind, ox) => {
+      g.strokeStyle = SYM; g.lineWidth = 2.2; g.beginPath();
+      if (kind === 0) g.rect(x - 22 + ox, y - 8, 44, 16); // resistor
+      else if (kind === 1) { g.moveTo(x - 5 + ox, y - 16); g.lineTo(x - 5 + ox, y + 16); g.moveTo(x + 5 + ox, y - 16); g.lineTo(x + 5 + ox, y + 16);
+        g.moveTo(x - 32 + ox, y); g.lineTo(x - 5 + ox, y); g.moveTo(x + 5 + ox, y); g.lineTo(x + 32 + ox, y); } // capacitor
+      else if (kind === 2) { g.moveTo(x - 12 + ox, y - 13); g.lineTo(x - 12 + ox, y + 13); g.lineTo(x + 12 + ox, y); g.closePath(); g.moveTo(x + 12 + ox, y - 13); g.lineTo(x + 12 + ox, y + 13); } // diode
+      else for (let k = 0; k < 4; k++) g.arc(x - 24 + 6 + k * 12 + ox, y, 6, Math.PI, 0); // inductor
+      g.stroke();
+      if (kind !== 1) { g.strokeStyle = SYM; g.beginPath(); g.moveTo(x - 32 + ox, y); g.lineTo(x - (kind === 3 ? 24 : kind === 2 ? 12 : 22) + ox, y);
+        g.moveTo(x + (kind === 3 ? 24 : kind === 2 ? 12 : 22) + ox, y); g.lineTo(x + 32 + ox, y); g.stroke(); }
+    };
+    const ground = (x, y, ox) => { g.strokeStyle = SYM; g.lineWidth = 2.2; g.beginPath();
+      g.moveTo(x + ox, y); g.lineTo(x + ox, y + 12); for (const [w, d] of [[14, 12], [9, 18], [4, 24]]) { g.moveTo(x - w + ox, y + d); g.lineTo(x + w + ox, y + d); } g.stroke(); };
+    for (let k = 0; k < 160; k++) {
+      let x = Math.floor(rnd() * W / S) * S, y = Math.floor((0.05 + 0.9 * rnd()) * H / S) * S;
+      const pts = [[x, y]];
+      let horiz = rnd() < 0.5;
+      for (let i = 0, n = 2 + Math.floor(rnd() * 3); i < n; i++) {
+        const len = (4 + Math.floor(rnd() * 10)) * S * (rnd() < 0.5 ? -1 : 1);
+        if (horiz) x += len; else y += len;
+        pts.push([x, y]); horiz = !horiz;
+      }
+      const kind = Math.floor(rnd() * 4), end = rnd();
+      wrapX(ox => {
+        // the longest horizontal run carries a symbol
+        let best = -1, bl = 0;
+        for (let i = 1; i < pts.length; i++) { const l = Math.abs(pts[i][0] - pts[i - 1][0]); if (pts[i][1] === pts[i - 1][1] && l > bl && l >= 6 * S) { bl = l; best = i; } }
+        g.strokeStyle = WIRE; g.lineWidth = 2;
+        for (let i = 1; i < pts.length; i++) {
+          const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+          g.beginPath();
+          if (i === best) { const m = (ax + bx) / 2, d = Math.sign(bx - ax);
+            g.moveTo(ax + ox, ay); g.lineTo(m - 32 * d + ox, ay); g.moveTo(m + 32 * d + ox, ay); g.lineTo(bx + ox, by); }
+          else { g.moveTo(ax + ox, ay); g.lineTo(bx + ox, by); }
+          g.stroke();
+          if (i === best) symbol((ax + bx) / 2, ay, kind, ox);
+        }
+        const [ex, ey] = pts[pts.length - 1];
+        if (end < 0.3) ground(ex, ey, ox);
+        else if (end < 0.7) { g.fillStyle = WIRE; g.beginPath(); g.arc(ex + ox, ey, 4, 0, 7); g.fill(); }
+        g.fillStyle = WIRE; g.beginPath(); g.arc(pts[0][0] + ox, pts[0][1], 4, 0, 7); g.fill();
+      });
+    }
+    // op-amps and IC boxes with pins
+    for (let k = 0; k < 28; k++) {
+      const x = Math.floor(rnd() * W / S) * S, y = Math.floor((0.08 + 0.84 * rnd()) * H / S) * S, amp = rnd() < 0.5, n = 3 + Math.floor(rnd() * 5);
+      wrapX(ox => {
+        g.strokeStyle = SYM; g.lineWidth = 2.2; g.beginPath();
+        if (amp) { g.moveTo(x + ox, y - 3 * S); g.lineTo(x + ox, y + 3 * S); g.lineTo(x + 5 * S + ox, y); g.closePath(); }
+        else g.rect(x + ox, y, 6 * S, (n + 1) * S);
+        g.stroke();
+        g.strokeStyle = WIRE; g.lineWidth = 2; g.beginPath();
+        if (amp) { for (const d of [-S * 1.5, S * 1.5]) { g.moveTo(x - 2 * S + ox, y + d); g.lineTo(x + ox, y + d); } g.moveTo(x + 5 * S + ox, y); g.lineTo(x + 7 * S + ox, y); }
+        else for (let p = 1; p <= n; p++) { g.moveTo(x - 2 * S + ox, y + p * S); g.lineTo(x + ox, y + p * S); g.moveTo(x + 6 * S + ox, y + p * S); g.lineTo(x + 8 * S + ox, y + p * S); }
+        g.stroke();
+      });
+    }
+  }, 3);
+}
+// The galvanic look: a steel workshop - riveted brushed panels, a band of
+// tread plate, copper and brass pipes, all dim so the board stays in front.
+function v3workshop(THREE) {
+  return v3sky(THREE, "#1d2024", (g, W, H, rnd, wrapX) => {
+    const top = Math.round(H * 0.14), bot = Math.round(H * 0.74), PW = 112, PH = 70;
+    for (let y = top; y < bot; y += PH) for (let x = 0; x < W; x += PW) {
+      const t = 38 + Math.floor(rnd() * 14);
+      const gr = g.createLinearGradient(x, y, x + PW, y + PH);
+      gr.addColorStop(0, `rgb(${t + 10},${t + 12},${t + 15})`); gr.addColorStop(1, `rgb(${t - 6},${t - 5},${t - 3})`);
+      g.fillStyle = gr; g.fillRect(x, y, PW, PH);
+      for (let i = 0; i < 12; i++) { const yy = y + rnd() * PH; g.fillStyle = `rgba(${rnd() < 0.5 ? "255,255,255" : "0,0,0"},${0.03 + rnd() * 0.04})`; g.fillRect(x, yy, PW, 1); }
+      g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(x, y, PW, 2); g.fillRect(x, y, 2, PH);
+      g.fillStyle = "rgba(255,255,255,0.06)"; g.fillRect(x, y + 2, PW, 1); g.fillRect(x + 2, y, 1, PH);
+      for (const [rx, ry] of [[6, 6], [PW - 6, 6], [6, PH - 6], [PW - 6, PH - 6]]) {
+        g.fillStyle = "rgba(0,0,0,0.45)"; g.beginPath(); g.arc(x + rx + 0.7, y + ry + 0.7, 2.4, 0, 7); g.fill();
+        g.fillStyle = "#5d636b"; g.beginPath(); g.arc(x + rx, y + ry, 2.4, 0, 7); g.fill();
+        g.fillStyle = "rgba(255,255,255,0.3)"; g.beginPath(); g.arc(x + rx - 0.7, y + ry - 0.7, 0.9, 0, 7); g.fill();
+      }
+    }
+    // tread plate below the panels
+    g.fillStyle = "#24272b"; g.fillRect(0, bot, W, Math.round(H * 0.12));
+    for (let y = bot + 6; y < bot + H * 0.12 - 6; y += 11) for (let x = 0; x < W; x += 11) {
+      const a = ((x / 11 + y / 11) % 2) ? 0.6 : -0.6;
+      g.save(); g.translate(x, y); g.rotate(a);
+      g.fillStyle = "rgba(255,255,255,0.08)"; g.fillRect(-4, -1, 8, 1); g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(-4, 0, 8, 1);
+      g.restore();
+    }
+    // pipes along the wall, with flanges
+    for (const [y, r, c0, c1] of [[top + PH * 3.5, 7, "#b46a3c", "#5a2c12"], [top + PH * 3.75, 5, "#c9a24e", "#6a5220"], [top + PH * 9.5, 6, "#9aa1aa", "#3e4248"], [top + PH * 13.3, 7, "#b46a3c", "#5a2c12"]]) {
+      const gr = g.createLinearGradient(0, y - r, 0, y + r);
+      gr.addColorStop(0, c1); gr.addColorStop(0.35, c0); gr.addColorStop(0.5, "rgba(255,255,255,0.55)"); gr.addColorStop(0.65, c0); gr.addColorStop(1, c1);
+      g.globalAlpha = 0.55; g.fillStyle = gr; g.fillRect(0, y - r, W, 2 * r);
+      for (let x = 60; x < W; x += 170) { g.fillStyle = gr; g.fillRect(x, y - r - 2, 6, 2 * r + 4); }
+      g.globalAlpha = 1;
+    }
+  });
+}
+// The X-ray look: a lightbox wall of films - faint sheets with ghosts of
+// circuits on them, millimetre scales, side markers, a fine film grid.
+function v3lightbox(THREE) {
+  return v3sky(THREE, "#05070a", (g, W, H, rnd, wrapX) => {
+    for (let x = 0; x < W; x += 32) { g.fillStyle = "rgba(150,180,210,0.035)"; g.fillRect(x, 0, 1, H); }
+    for (let y = 0; y < H; y += 32) { g.fillStyle = "rgba(150,180,210,0.035)"; g.fillRect(0, y, W, 1); }
+    const top = 40, FW = 330, FH = 420;
+    for (let x = 30; x < W - FW; x += FW + 40) for (let y = top; y < H - FH; y += FH + 50) {
+      const glow = g.createRadialGradient(x + FW / 2, y + FH / 2, 20, x + FW / 2, y + FH / 2, FW * 0.8);
+      glow.addColorStop(0, "rgba(160,190,220,0.10)"); glow.addColorStop(1, "rgba(160,190,220,0.03)");
+      g.fillStyle = glow; g.fillRect(x, y, FW, FH);
+      g.strokeStyle = "rgba(190,215,240,0.14)"; g.lineWidth = 2; g.strokeRect(x, y, FW, FH);
+      // a ghost circuit on the film
+      g.save(); g.beginPath(); g.rect(x + 8, y + 8, FW - 16, FH - 16); g.clip();
+      g.lineCap = "round"; g.lineJoin = "round";
+      for (let k = 0; k < 40; k++) {
+        let px = x + rnd() * FW, py = y + rnd() * FH; g.strokeStyle = `rgba(225,238,250,${0.06 + rnd() * 0.08})`; g.lineWidth = 1 + rnd() * 2.5;
+        g.beginPath(); g.moveTo(px, py);
+        for (let s = 0; s < 3; s++) { const d = Math.floor(rnd() * 8) * Math.PI / 4, l = 20 + rnd() * 80; px += Math.cos(d) * l; py += Math.sin(d) * l; g.lineTo(px, py); }
+        g.stroke(); g.fillStyle = "rgba(225,238,250,0.12)"; g.beginPath(); g.arc(px, py, 3, 0, 7); g.fill();
+      }
+      for (let k = 0; k < 4; k++) { g.fillStyle = "rgba(225,238,250,0.07)"; g.fillRect(x + rnd() * (FW - 80), y + rnd() * (FH - 60), 30 + rnd() * 60, 20 + rnd() * 50); }
+      g.restore();
+      // a scale along the film's foot and a side marker
+      g.fillStyle = "rgba(200,225,245,0.2)";
+      for (let t = 0; t < FW - 20; t += 8) g.fillRect(x + 10 + t, y + FH - 14, 1, t % 40 ? 4 : 9);
+      g.font = "bold 28px system-ui, sans-serif"; g.fillStyle = "rgba(210,230,250,0.22)"; g.fillText(rnd() < 0.5 ? "L" : "R", x + 14, y + 36);
+    }
+  }, 3);
+}
+// The station look: deep space - stars of all sizes and tints, faint
+// nebulae, a freighter passing by (the battle station: v3stationArt).
+// `sp`: pictures of your own from <home>/.kroute/space (station, freighter,
+// destroyer .png, transparent background) drawn in place of the drawn ones.
+function v3space(THREE, sp = {}) {
+  return v3sky(THREE, "#010208", (g, W, H, rnd, wrapX) => {
+    // nebulae: soft clouds of colour
+    for (const [x, y, r, c] of [[0.18, 0.42, 0.22, "90,60,170"], [0.27, 0.55, 0.14, "40,110,190"], [0.66, 0.35, 0.18, "170,60,110"], [0.82, 0.6, 0.12, "60,90,180"]]) {
+      wrapX(ox => { const gr = g.createRadialGradient(x * W + ox, y * H, 0, x * W + ox, y * H, r * W);
+        gr.addColorStop(0, `rgba(${c},0.16)`); gr.addColorStop(0.5, `rgba(${c},0.06)`); gr.addColorStop(1, `rgba(${c},0)`);
+        g.fillStyle = gr; g.fillRect(x * W - r * W + ox, y * H - r * W, 2 * r * W, 2 * r * W); });
+    }
+    // stars: even over the sphere (fewer rows near the poles), most faint, a few bright with a glint
+    const tint = ["255,255,255", "200,220,255", "255,236,200", "255,210,180", "180,200,255"];
+    for (let k = 0; k < 9000; k++) {
+      const x = rnd() * W, y = Math.acos(1 - 2 * rnd()) / Math.PI * H, m = rnd(), c = tint[Math.floor(rnd() * tint.length)];
+      const r = m < 0.9 ? 0.6 + rnd() * 0.6 : m < 0.99 ? 1.2 + rnd() : 2 + rnd() * 1.5, a = m < 0.9 ? 0.35 + rnd() * 0.4 : 0.9;
+      g.fillStyle = `rgba(${c},${a})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+      if (m > 0.99) { g.fillStyle = `rgba(${c},0.35)`; g.fillRect(x - r * 4, y - 0.5, r * 8, 1); g.fillRect(x - 0.5, y - r * 4, 1, r * 8); }
+    }
+    // things on the sphere: drawn in a frame widened by 1 / cos(latitude), so they come out round
+    const onSky = (x, y, draw) => { const lat = (0.5 - y / H) * Math.PI; g.save(); g.translate(x, y); g.scale(1 / Math.cos(lat), 1); draw(); g.restore(); };
+    // a picture of your own: `w` px wide, dimmed a little into the dark
+    const sprite = (im, x, y, w, bright, rot = 0) => onSky(x, y, () => { const h = w * im.height / im.width;
+      g.rotate(rot); g.filter = `brightness(${bright})`; g.drawImage(im, -w / 2, -h / 2, w, h); g.filter = "none"; });
+    if (sp.destroyer) sprite(sp.destroyer, W * 0.4, H * 0.47, 560, 0.72);
+    // the battle station, huge, low and behind the first view (azimuth 55°, 30° below the
+    // horizon): the turntable brings it round under the board. Painted on the ball, so it
+    // bends with it as the camera moves.
+    { const st = sp.station || v3stationArt(), h = 380; sprite(st, W * (90 - 55) / 360, H * (90 + 30) / 180, h * st.width / st.height, 0.92); }
+    // a light freighter passing by: a flat saucer with two prongs forward, a cockpit
+    // tube off its side, the engines' blue glow along its back
+    const S = 34, sc = document.createElement("canvas"); sc.width = sc.height = 5 * S;
+    { const x = sc.getContext("2d"); x.translate(2.5 * S, 2.5 * S);
+      const hull = x.createRadialGradient(-S * 0.4, -S * 0.4, S * 0.1, 0, 0, S * 1.2);
+      hull.addColorStop(0, "#e2e5e9"); hull.addColorStop(1, "#7f858d");
+      x.fillStyle = hull; x.beginPath(); x.arc(0, 0, S, 0, 7); x.fill();
+      x.fillRect(S * 0.3, -S * 0.46, S * 1.25, S * 0.32); x.fillRect(S * 0.3, S * 0.14, S * 1.25, S * 0.32); // the prongs
+      x.fillRect(S * 0.15, S * 0.78, S * 0.62, S * 0.22); x.beginPath(); x.arc(S * 0.8, S * 0.89, S * 0.15, 0, 7); x.fill(); // the cockpit tube
+      x.globalCompositeOperation = "destination-out"; x.fillRect(S * 0.62, -S * 0.12, S * 1.2, S * 0.24); x.globalCompositeOperation = "source-over";
+      x.strokeStyle = "rgba(40,44,50,0.55)"; x.lineWidth = 1;
+      x.beginPath(); x.arc(0, 0, S * 0.38, 0, 7); x.stroke();
+      for (let a = 0; a < 12; a++) { const t = a * Math.PI / 6; if (Math.abs(Math.sin(t)) < 0.3 && Math.cos(t) > 0) continue; x.beginPath(); x.moveTo(Math.cos(t) * S * 0.38, Math.sin(t) * S * 0.38); x.lineTo(Math.cos(t) * S * 0.97, Math.sin(t) * S * 0.97); x.stroke(); }
+      x.fillStyle = "#5c6269"; x.beginPath(); x.arc(0, 0, S * 0.14, 0, 7); x.fill();
+      for (const [px, py, w, h] of [[-0.7, -0.3, 0.22, 0.14], [-0.55, 0.35, 0.18, 0.2], [0.05, -0.75, 0.25, 0.12], [-0.2, 0.55, 0.2, 0.12]]) { x.fillStyle = "rgba(60,64,70,0.5)"; x.fillRect(px * S, py * S, w * S, h * S); }
+      x.shadowColor = "#7fc8ff"; x.shadowBlur = 10; x.strokeStyle = "#cfeaff"; x.lineWidth = 3;
+      x.beginPath(); x.arc(0, 0, S * 0.98, Math.PI * 0.72, Math.PI * 1.28); x.stroke(); }
+    if (sp.freighter) sprite(sp.freighter, W * 0.69, H * 0.52, 300, 0.85, -0.12);
+    else onSky(W * 0.69, H * 0.5, () => { g.rotate(-0.45); g.drawImage(sc, -2.5 * S, -2.5 * S); });
+  });
+}
+function v3spaceSprites(names = ["station", "freighter", "destroyer"]) {
+  return Promise.all(names.map(n => new Promise(r => {
+    const im = new Image(); im.onload = () => r([n, im]); im.onerror = () => r([n, null]); im.src = "/space/" + n + ".png";
+  }))).then(a => Object.fromEntries(a.filter(x => x[1])));
+}
+// The battle station drawn when there is no picture of your own, lit from the upper
+// left: grey plating in bands of latitude, a trench round its equator, a concave dish
+// in its upper half, lights on the night side. A canvas, painted on the sky.
+function v3stationArt() {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 520;
+  const g = cv.getContext("2d"); g.translate(260, 260);
+  let seed = 23;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const R = 230;
+  const body = g.createRadialGradient(-R * 0.42, -R * 0.38, R * 0.05, 0, 0, R);
+  body.addColorStop(0, "#c9cdd3"); body.addColorStop(0.45, "#80868e"); body.addColorStop(0.82, "#2b2e34"); body.addColorStop(1, "#0b0c0f");
+  g.fillStyle = body; g.beginPath(); g.arc(0, 0, R, 0, 7); g.fill();
+  g.save(); g.beginPath(); g.arc(0, 0, R, 0, 7); g.clip();
+  // plating: bands of latitude, each cut into panels of their own shade
+  for (let la = -84; la < 84; la += 6) {
+    const y0 = R * Math.sin(la * Math.PI / 180), y1 = R * Math.sin((la + 6) * Math.PI / 180), cw = Math.cos((la + 3) * Math.PI / 180);
+    for (let lo = -90; lo < 90; lo += 4 + rnd() * 8) {
+      const lo2 = Math.min(90, lo + 4 + rnd() * 8), x0 = R * cw * Math.sin(lo * Math.PI / 180), x1 = R * cw * Math.sin(lo2 * Math.PI / 180);
+      g.fillStyle = `rgba(${rnd() < 0.5 ? "255,255,255" : "0,0,0"},${0.03 + rnd() * 0.07})`; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+      g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(x0, y0, 0.8, y1 - y0);
+      // lights in the windows, seen on the night side
+      if (x0 > -R * 0.1 && rnd() < 0.5) for (let w = 0; w < 3; w++) { g.fillStyle = `rgba(255,232,165,${0.25 + rnd() * 0.5})`; g.fillRect(x0 + rnd() * (x1 - x0), y0 + rnd() * (y1 - y0), 1.4, 1.2); }
+    }
+    g.fillStyle = "rgba(0,0,0,0.3)"; g.fillRect(-R, y0, 2 * R, 0.8);
+  }
+  // the equatorial trench: a dark groove, its upper lip catching the light
+  g.fillStyle = "rgba(6,7,10,0.9)"; g.fillRect(-R, R * 0.05, 2 * R, 7);
+  g.fillStyle = "rgba(230,235,245,0.25)"; g.fillRect(-R, R * 0.05 - 1.5, 2 * R, 1.5);
+  // the dish: a round hollow turned with the sphere - foreshortened along its radius
+  const nx = -0.36, ny = -0.43, nz = Math.sqrt(1 - nx * nx - ny * ny), rd = R * 0.27;
+  g.save(); g.translate(nx * R, ny * R); g.rotate(Math.atan2(ny, nx)); g.scale(nz, 1);
+  const dish = g.createRadialGradient(rd * 0.25, 0, rd * 0.1, 0, 0, rd);
+  dish.addColorStop(0, "#9aa0a8"); dish.addColorStop(0.6, "#5d636b"); dish.addColorStop(1, "#2a2d32");
+  g.fillStyle = dish; g.beginPath(); g.arc(0, 0, rd, 0, 7); g.fill();
+  g.strokeStyle = "rgba(0,0,0,0.45)"; g.lineWidth = 1;
+  for (const k of [0.35, 0.6, 0.85]) { g.beginPath(); g.arc(0, 0, rd * k, 0, 7); g.stroke(); }
+  for (let a = 0; a < 8; a++) { g.beginPath(); g.moveTo(Math.cos(a * Math.PI / 4) * rd * 0.12, Math.sin(a * Math.PI / 4) * rd * 0.12); g.lineTo(Math.cos(a * Math.PI / 4) * rd, Math.sin(a * Math.PI / 4) * rd); g.stroke(); }
+  g.strokeStyle = "rgba(230,235,245,0.35)"; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, rd, Math.PI * 0.6, Math.PI * 1.4, true); g.stroke();
+  g.fillStyle = "#1c1f24"; g.beginPath(); g.arc(0, 0, rd * 0.1, 0, 7); g.fill();
+  g.fillStyle = "rgba(140,255,150,0.8)"; g.beginPath(); g.arc(0, 0, rd * 0.04, 0, 7); g.fill();
+  g.restore();
+  g.restore();
+  g.strokeStyle = "rgba(200,210,230,0.18)"; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, R + 1, Math.PI * 0.65, Math.PI * 1.55); g.stroke();
+  return cv;
+}
+// The matrix look: a rain of green glyphs all round and white rabbits to follow.
+// Pictures of your own (<home>/.kroute/space): `sp.hovership` flying in it, `sp.chair` -
+// an armchair low behind the first view, the turntable brings it round.
+function v3matrix(THREE, sp = {}) {
+  return v3sky(THREE, "#000302", (g, W, H, rnd, wrapX) => {
+    const onSky = (x, y, draw) => { const lat = (0.5 - y / H) * Math.PI; g.save(); g.translate(x, y); g.scale(1 / Math.cos(lat), 1); draw(); g.restore(); };
+    // the rain in three depths: far columns small, dim and soft, near ones big and
+    // bright with a glow; each column has a few drops, a white-green head and a trail
+    // fading upward. Columns stay inside the canvas, so the seam round the ball is clean.
+    const glyphs = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789Z:.=*+-<>|";
+    // each layer is drawn on a canvas of its own and laid on the sky once: the far one
+    // drawn at half size and stretched (soft), the near one with a quarter-size copy
+    // stretched under it for the glow - scaling, not canvas filters, which are slow
+    const lc = document.createElement("canvas"), sc = document.createElement("canvas");
+    const l = lc.getContext("2d"), m = sc.getContext("2d");
+    m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "high";
+    const layer = (size, step, keep, alpha, scale, glow) => {
+      const w = W * scale, h = H * scale, CH = size * 1.15 * scale, st = step * scale;
+      lc.width = w; lc.height = h; l.textAlign = "center"; l.textBaseline = "middle";
+      l.font = `${size * scale}px monospace`;
+      for (let x = st / 2; x < w - st / 2; x += st) {
+        if (rnd() > keep) continue;
+        for (let k = 0, n = 1 + Math.floor(rnd() * 3); k < n; k++) {
+          const head = Math.floor(rnd() * h / CH), len = 8 + Math.floor(rnd() * 30);
+          for (let i = 0; i < len; i++) {
+            const y = (head - i) * CH; if (y < h * 0.08 || y > h * 0.92) continue;
+            const f = 1 - i / len, ch = glyphs[Math.floor(rnd() * glyphs.length)];
+            l.fillStyle = i === 0 ? `rgba(215,255,225,${alpha})` : `rgba(40,255,110,${alpha * (0.06 + 0.6 * f * f)})`;
+            l.fillText(ch, x, y);
+          }
+        }
+      }
+      if (glow) {
+        sc.width = w / 4; sc.height = h / 4; m.drawImage(lc, 0, 0, w / 4, h / 4);
+        g.globalAlpha = glow; g.drawImage(sc, 0, 0, W, H); g.globalAlpha = 1;
+      }
+      g.drawImage(lc, 0, 0, W, H);
+    };
+    layer(10, 9, 0.9, 0.45, 0.5, 0);  // far: small, dim, soft
+    layer(16, 16, 0.6, 0.75, 1, 0);   // middle
+    layer(24, 30, 0.35, 1, 1, 0.9);   // near: big, bright, glowing
+    if (sp.chair) onSky(W * (90 - 55) / 360, H * (90 + 30) / 180, () => { const h = 300, w = h * sp.chair.width / sp.chair.height;
+      g.filter = "brightness(0.85)"; g.drawImage(sp.chair, -w / 2, -h / 2, w, h); g.filter = "none"; });
+    if (sp.hovership) onSky(W * 0.62, H * 0.42, () => { const w = 420, h = w * sp.hovership.height / sp.hovership.width;
+      g.filter = "brightness(0.8)"; g.drawImage(sp.hovership, -w / 2, -h / 2, w, h); g.filter = "none"; });
+    // white rabbits, plain glowing silhouettes like lamps, scattered all round
+    const rabbit = (x, y, s, flip) => onSky(x, y, () => {
+      g.scale(flip ? -1 : 1, 1);
+      g.shadowColor = "#e8fff0"; g.shadowBlur = 18; g.fillStyle = "#f4f7f5";
+      g.beginPath(); g.ellipse(0, 0, s * 0.95, s * 0.7, 0, 0, 7); g.fill(); // body
+      g.beginPath(); g.ellipse(-s * 0.95, s * 0.05, s * 0.2, s * 0.18, 0, 0, 7); g.fill(); // tail
+      g.beginPath(); g.ellipse(s * 0.65, -s * 0.6, s * 0.42, s * 0.36, -0.3, 0, 7); g.fill(); // head
+      g.beginPath(); g.ellipse(s * 0.45, -s * 1.35, s * 0.13, s * 0.55, -0.25, 0, 7); g.fill(); // ears
+      g.beginPath(); g.ellipse(s * 0.72, -s * 1.3, s * 0.12, s * 0.5, 0.15, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(s * 0.55, s * 0.6, s * 0.35, s * 0.12, 0, 0, 7); g.fill(); // paw
+      g.shadowBlur = 0;
+    });
+    rabbit(W * 0.74, H * 0.69, 34, false);
+    rabbit(W * 0.2, H * 0.3, 28, true);
+    rabbit(W * 0.45, H * 0.78, 30, false);
+    rabbit(W * 0.03, H * 0.52, 26, true);
+    rabbit(W * 0.93, H * 0.24, 24, false);
+  });
+}
+// стиль сцены: шар-мир вокруг платы, свет и свечение — как v3look в kroute live (интенсивности света ÷ π: r128 — старые единицы)
+const STYLE = (Q.get('style') || 'galv').toLowerCase();
+const LOOK = {
+  kicad:   {world: v3paper,    hemi: [0xffffff, 1.6], d1: [0xffffff, 2.2], d2: 0.8},
+  cyber:   {world: v3backdrop, hemi: [0x8a6cff, 1.0], d1: [0xc9a8ff, 1.4], d2: 0.4, bloom: 0.75},
+  galv:    {world: v3workshop, hemi: [0xffffff, 0.5], d1: [0xffffff, 1.6], d2: 0.3, room: true},
+  xray:    {world: v3lightbox, hemi: [0xffffff, 1.6], d1: [0xffffff, 2.2], d2: 0.8},
+  station: {world: v3space,    hemi: [0x8fa0c0, 0.45], d1: [0xfff4e0, 1.8], d2: 0.12, bloom: 0.85},
+  matrix:  {world: v3matrix,   hemi: [0x5cff8c, 0.6], d1: [0xd0ffdc, 1.3], d2: 0.2, bloom: 0.75},
+}[STYLE] || null;
+function styleSky() {
+  if (!LOOK || Q.get('sky') === '0' || !BOARD.g) return;
+  if (!MX.sky) {
+    const geo = new THREE.SphereGeometry(1, 96, 48); geo.scale(-1, 1, 1);          // видно изнутри, не зеркально
+    MX.sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({map: LOOK.world(THREE), depthWrite: false, fog: false}));
+    MX.sky.renderOrder = -10; MX.sky.frustumCulled = false; MX.sky.userData.mx = 1; scene.add(MX.sky);
+  }
+  const bb = new THREE.Box3().setFromObject(BOARD.g), c = bb.getCenter(V3());
+  MX.sky.position.copy(c); MX.sky.scale.setScalar(Math.min(700, Math.max(420, bb.getSize(V3()).length() * 2.2)));
 }
 function mxSweep(dt) {
   if ((MX.t += dt) < 0.25) return; MX.t = 0;
@@ -985,7 +1492,9 @@ function updateProps(dt) {
   skyStep(dt);
   perchStep(dt);
   try { dayStep(dt); } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
-  if (MATRIX) { mxSweep(dt); mxRain(dt); }   // TL объявлен ниже
+  if (MATRIX) mxSweep(dt);
+  styleSky();
+  camViewStep(dt);   // TL объявлен ниже
   bundle.update(dt);
   for (const c of Object.values(chars)) {
     // «этажи» над головой: пока там идёт анимация (лампочка, галочка), надпись поднята на её высоту;
@@ -1967,6 +2476,8 @@ function dayStep(dt) {
   scene.background = DAY.c;
   DAY.stars.material.opacity = Math.max(0, Math.min(0.85, -el * 2));
   hemi.intensity = 0.55 + 0.25 * dayK; sun.intensity = 0.3 + 0.35 * dayK;
+  if (LOOK && Q.get('sky') !== '0') { const k = (0.75 + 0.25 * dayK) / Math.PI; hemi.color.setHex(LOOK.hemi[0]); hemi.groundColor.setHex(0x444444); hemi.intensity = LOOK.hemi[1] * k;
+    sun.color.setHex(LOOK.d1[0]); sun.intensity = LOOK.d1[1] * k; if (sun2) sun2.intensity = LOOK.d2 / Math.PI; }   // как v3look в kroute live
   sun.color.setRGB(1, 0.85 + 0.15 * dayK, 0.7 + 0.3 * dayK);
   if (T - (TL.topDraw || 0) > (TL.ff ? 0.06 : 0.5)) { TL.topDraw = T; tlTop(); }
 }
@@ -2151,6 +2662,16 @@ function makeChair() {
   add(15, 1.6, 11, 0, 0, 0, m); add(11, 1, 8, 0, -1.1, 0, m2); add(6, 1.2, 5, -4, -1.6, 1, m2);       // сиденье, низ
   add(15, 7, 2.6, 0, 3.8, -5.2, m); add(11, 1.6, 2.2, 0, 7.6, -5.2, m);                              // спинка
   add(2.6, 2.2, 9.5, -8.4, 1.8, 0, m); add(2.6, 2.2, 9.5, 8.4, 1.8, 0, m);                           // подлокотники
+  if (MATRIX) {                       // «матрица»: красная кожа со стёжкой ромбиками и пуговицами, как кресло Морфеуса
+    m.color.setHex(0x9a1414); m.emissive.setHex(0x2a0000); m.emissiveIntensity = 1; m2.color.setHex(0x5e0a0a);
+    const seam = new THREE.MeshLambertMaterial({color: 0x5a0808}), btn = new THREE.MeshLambertMaterial({color: 0x2a0303});
+    const tuft = (x, y, z, rx) => { const d = box(1.5, 1.5, 0.08, seam); d.position.set(x, y, z); d.rotation.set(rx, 0, Math.PI / 4); g.add(d);
+      const b = box(0.45, 0.45, 0.3, btn); b.position.set(x, y, z); b.rotation.x = rx; g.add(b); };
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) { const x = -5.5 + k * 2.2 + (r % 2) * 1.1; if (x < 6.4) tuft(x, 1.6 + r * 1.9, -3.86, 0); }   // спинка
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) { const x = -4.4 + k * 2.2 + (r % 2) * 1.1; if (x < 5.4) tuft(x, 0.84, -2.5 + r * 2.2, -Math.PI / 2); }   // сиденье
+    for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) tuft(sx * 8.4, 2.94, -2.8 + k * 2.8, -Math.PI / 2);                                              // подлокотники
+    g.userData.mxKeep = 1;
+  }
   add(1.4, 0.6, 1.4, 8.4, 3.2, 3, steel);                                                             // основание джойстика
   const pivot = new THREE.Group(); pivot.position.set(8.4, 3.5, 3); g.add(pivot);
   const stick = box(0.32, 2.4, 0.32, steel); stick.position.y = 1.2; pivot.add(stick);
