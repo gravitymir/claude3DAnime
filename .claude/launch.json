@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "anime",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["serve.py", "9023"],
+      "port": 9023
+    }
+  ]
+}

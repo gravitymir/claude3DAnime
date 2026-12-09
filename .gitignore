@@ -26,3 +26,9 @@ rustc-ice-*.txt
 # claude3DAnime
 recordings/_*/
 __pycache__/
+
+# лента событий: дословные реплики из журналов Claude - не в git
+timeline/out/
+
+# плата из kroute (kroute glb ... -o board/board-galv.glb), 14 МБ
+board/

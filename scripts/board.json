@@ -1,0 +1,10 @@
+[
+  ["look", "right", 0.6],
+  ["goto", "U4"],
+  ["jump", 3, "up"],
+  ["goto", "BZ1"],
+  ["par", ["goto", "J2"], ["octo", "goto", "U4"]],
+  ["par", ["goto", "U2"], ["octo", "goto", "Y1"], ["term", "goto", "BZ1"]],
+  ["hop", 2],
+  ["par", ["look", "left", 1], ["octo", "look", "right", 1]]
+]
