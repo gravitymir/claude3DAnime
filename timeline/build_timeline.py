@@ -293,6 +293,24 @@ def newest_kroute():
 
 
 # ---------------------------------------------------------------- сборка
+def load_usage(path, events):
+    """замеры лимитов из журнала строки состояния, в пределах истории: [мс, 5H %, WEEK %, сброс 5H, сброс WEEK] (проценты - израсходовано)"""
+    ts = [e["t"] for e in events if e.get("t")]
+    if not ts or not os.path.exists(path):
+        return []
+    t0 = datetime.fromisoformat(min(ts).replace("Z", "+00:00")).timestamp() - 7 * 86400
+    t1 = datetime.fromisoformat(max(ts).replace("Z", "+00:00")).timestamp() + 3600
+    out = []
+    for line in open(path, encoding="utf-8"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if t0 <= r.get("t", 0) <= t1:
+            out.append([r["t"] * 1000, r.get("h5"), r.get("wk"), r.get("h5_reset"), r.get("wk_reset")])
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True, help="репозиторий проекта")
@@ -300,6 +318,8 @@ def main():
     ap.add_argument("--match", default=None, help="что ищем в путях (по умолчанию - имя папки репозитория)")
     ap.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--out", default=None)
+    ap.add_argument("--usage", default=os.path.expanduser("~/.claude/usage-log.jsonl"),
+                    help="журнал настоящих лимитов 5H/WEEK от строки состояния (~/.claude/usage_statusline.py)")
     ap.add_argument("--glb", action="store_true", help="собрать плату в 3D на каждую версию (kroute glb)")
     ap.add_argument("--kroute", default=None)
     ap.add_argument("--style", default="galv", help="стиль kroute: galv (папка boards/), иначе boards-<стиль>/")
@@ -375,7 +395,7 @@ def main():
     kinds = {}
     for e in events:
         kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
-    doc = {"project": name, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    doc = {"usage": load_usage(a.usage, events), "project": name, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "match": match, "pcb": a.pcb, "sessions": sessions, "commits": commits,
            "counts": kinds, "events": events}
     json.dump(doc, open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)

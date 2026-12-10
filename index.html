@@ -1739,7 +1739,8 @@ function makeChar(name, kind, x0) {
       wake(); if (st.ground && st.pre <= 0) { st.pre = 0.09; st.jumpH = h; }
       if (look === 'up') st.lookT.y = 1;
       if (look === 'sky') { st.lookT.y = 1.6; st.leanT = -1.8; }
-      await wait(0.1); while (!st.ground || st.pre > 0) await wait(1 / 60);
+      // в небе на облаке земли нет — не ждём вечно (иначе таймлайн встаёт на прыжке осьминожка)
+      const t0 = T; await wait(0.1); while ((!st.ground || st.pre > 0) && T - t0 < 3) await wait(1 / 60);
       if (look === 'up' || look === 'sky') { st.lookT.y = 0; st.leanT = 0; }
       await wait(0.15);
     },
@@ -2420,7 +2421,7 @@ function tlCaption(e) {
   let text = e.text || (e.kind === 'route' ? `${e.tracks} tracks, ${e.vias} vias, ${e.seconds} s`
     : e.kind === 'show' ? (e.files || []).join(', ') : e.kind === 'push' ? 'git push' : '');
   if (e.kind === 'commit') text = e.hash + '  ' + text;
-  text = text.replace(/\s+/g, ' ').trim();
+  text = text.replace(/<\/?pasted_content[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();   // служебные теги вставок — прочь
   g.font = `${24 * s}px system-ui, sans-serif`; g.fillStyle = '#eef0fa';
   const maxW = cv.width - 2 * pad, lines = [];               // перенос по словам, не больше двух строк
   for (const w of text.split(' ')) {
@@ -2724,18 +2725,35 @@ function tlStamp(d) {
     + ' ' + p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear();
 }
 // ---------- верхняя 2D-панель (всегда на месте, попадает и в запись): стамина 5 часов и неделя, дата, год, часы.
-// Настоящих данных о лимитах пока нет — стамина прикидывается по своей активности в истории: запросы, правки, ошибки
-// за последние 5 часов и 7 дней (ночью восстанавливается). &stamina=0 — без полосок
+// Если в таймлайне есть usage (настоящие замеры) — берутся они. Иначе стамина прикидывается по своей активности в истории: запросы, правки, ошибки
+// за последние 5 часов (ночью восстанавливается) и с начала недели. Неделя сбрасывается в среду в 6:00 по часам мультика —
+// полоска WEEK снова полная (&weekreset=3@6 — день недели, 0 = воскресенье, @ час). &stamina=0 — без полосок
 const STAM_W = {request: 1, problem: 0.6, edit: 0.5, fix: 0.5, commit: 0.3, route: 0.8, show: 0.3};
+const WEEK_RESET = (Q.get('weekreset') || '3@6').split('@').map(Number);
+function weekStart(ms) {                                       // последний сброс недели не позже ms
+  const d = new Date(ms); d.setHours(WEEK_RESET[1] || 0, 0, 0, 0);
+  while (d.getDay() !== WEEK_RESET[0] || +d > ms) d.setDate(d.getDate() - 1);
+  return +d;
+}
 function tlStamina(ms) {
+  // настоящие замеры от строки состояния (timeline/README: «Настоящие лимиты»): последний замер не позже ms;
+  // если с тех пор окно сбросилось (resets_at прошёл) — полоска полная. До первого замера — прикидка по активности
+  const U = TL.data.usage || [];
+  if (U.length && ms >= U[0][0] && Q.get('realstamina') !== '0') {
+    let lo = 0, hi = U.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (U[m][0] <= ms) lo = m; else hi = m - 1; }
+    const [, h5, wk, r5, rw] = U[lo];
+    const v = (p, r) => p == null || (r && ms >= r * 1000) ? 1 : 1 - p / 100;
+    return [v(h5, r5), v(wk, rw)].map(x => Math.max(0, Math.min(1, x)));
+  }
   if (!TL.stT) {
     const evs = (TL.data.events || []).filter(e => STAM_W[e.kind]);
     TL.stT = evs.map(e => +new Date(e.t)); TL.stW = evs.map(e => STAM_W[e.kind]);
-    const win = (t, span) => { let s2 = 0; for (let i = 0; i < TL.stT.length; i++) if (TL.stT[i] <= t && TL.stT[i] > t - span) s2 += TL.stW[i]; return s2; };
-    let m5 = 1, m7 = 1; for (let i = 0; i < TL.stT.length; i += 3) { m5 = Math.max(m5, win(TL.stT[i], 5 * 3600e3)); m7 = Math.max(m7, win(TL.stT[i], 7 * 86400e3)); }
-    TL.stLim = [m5 / 0.92, m7 / 0.85]; TL.stWin = win;
+    const sum = (a, b) => { let s2 = 0; for (let i = 0; i < TL.stT.length; i++) if (TL.stT[i] <= b && TL.stT[i] > a) s2 += TL.stW[i]; return s2; };
+    let m5 = 1, m7 = 1; for (let i = 0; i < TL.stT.length; i += 3) { const t = TL.stT[i];
+      m5 = Math.max(m5, sum(t - 5 * 3600e3, t)); m7 = Math.max(m7, sum(weekStart(t) - 1, t)); }
+    TL.stLim = [m5 / 0.92, m7 / 0.85]; TL.stSum = sum;
   }
-  return [1 - TL.stWin(ms, 5 * 3600e3) / TL.stLim[0], 1 - TL.stWin(ms, 7 * 86400e3) / TL.stLim[1]].map(v => Math.max(0, Math.min(1, v)));
+  return [1 - TL.stSum(ms - 5 * 3600e3, ms) / TL.stLim[0], 1 - TL.stSum(weekStart(ms) - 1, ms) / TL.stLim[1]].map(v => Math.max(0, Math.min(1, v)));
 }
 function tlTop() {
   if (!TL.clock) return;
@@ -2786,6 +2804,10 @@ async function playTimeline() {
   await skyStart();
   await tlGenesis(run);
   tlRoam();
+  // &tlfit=900 — уложить ленту в 900 с ролика (с &simrate=3 — это 2700 с мультика): коммиты, пуши и смены платы
+  // показываются все, а рядовые события пропускаются, когда отстаём от графика; долгие перемотки ночи — короче
+  const FIT = (+Q.get('tlfit') || 0) * (+Q.get('simrate') || 1), T0 = T, nEv = TL.ev.length;
+  const behind = i => FIT && T - T0 > FIT * i / nEv + 4;
   const who = n => (chars[n] || clawdC).act;
   // коммит: Клод собирает пачку и кидает осьминожку; пуш: осьминожек достаёт сейф, кладёт пачку, прячет сейф.
   // Без осьминожка — по-старому: хэш над Клодом / прыжок.
@@ -2806,9 +2828,10 @@ async function playTimeline() {
     await stash();                                  // прошлый коммит так и не запушили — сначала его в сейф
     await chars.clawd.act.throw('octo'); held = e.hash;
   };
-  for (const e of TL.ev) {
+  for (const [ei, e] of TL.ev.entries()) {
     TL.cur = e.t; TL.clock = +new Date(e.t);
     const changed = e.board && e.board !== TL.board && TL.glb[e.board];
+    if (behind(ei) && !changed && !['commit', 'push'].includes(e.kind)) continue;   // &tlfit: отстаём — рядовое пропускаем
     if (changed) {
       const fresh = await tlSwap(e.board);
       if ((fresh.length || TL.gone.length) && chars.clawd) {   // стройка до реакции на событие (обычно коммит)
@@ -2827,8 +2850,23 @@ async function playTimeline() {
         const B = chars.brain, C = chars.clawd;
         if (!B) return e.asked ? C.act.say('?', 0.6) : who('clawd').jump(2.5, 'up');
         if (e.asked) await C.act.say('?', 0.3);
+        // Мозг в небе спускается к Клоду на запрос с шансом &brainland (по умолчанию 1 — всегда), на совет Gemini — всегда;
+        // иначе работает прямо из кресла — говорит, зажигает идею, светит прожектором на деталь
+        const gem = /^\s*gemini/i.test(e.text || '') && Q.get('gemini') !== '0';
+        const land = !B.rider || gem || Math.random() < +(Q.get('brainland') ?? 1);
+        if (!land) {
+          const R = B.rider; R.hold++;
+          try {
+            B.st.faceHold = Math.atan2(C.st.x - B.st.x, C.st.z - B.st.z); B.st.lookT.y = -0.6;
+            await B.act.say(brainLine('request'), 0.3); await B.act.idea(0.3); await B.act.point('clawd');
+            B.st.lookT.y = 0;
+            const r = tlPart(e);
+            if (r) { beamOn(B, r); B.st.leanT = 1.0; await C.act.dash(r, run).then(() => tlBeamWork(C, r, 'clawd', 2.4)); }
+          } finally { beamOff(B); B.st.leanT = 0; B.st.faceHold = null; R.hold--; }
+          return;
+        }
         await tlCome(B, C);
-        if (/^\s*gemini/i.test(e.text || '') && Q.get('gemini') !== '0') await tlGemini(B);   // совет Gemini: Мозг призывает G
+        if (gem) await tlGemini(B);   // совет Gemini: Мозг призывает G
         B.st.faceHold = Math.atan2(C.st.x - B.st.x, C.st.z - B.st.z); B.st.leanT = 0.9;   // подался к Клоду, говорит с ним
         B.st.lookT.x = 0; B.st.lookT.y = 0.2;
         const ans = (e.text || '').trim().toLowerCase();
@@ -2865,8 +2903,9 @@ async function playTimeline() {
     const nx = TL.ev[TL.ev.indexOf(e) + 1];
     const gapMin = nx ? (new Date(nx.t) - new Date(e.t)) / 6e4 : 0;
     if (nx && TL.roaming) {
-      if (gapMin > 90 && DAYNIGHT) await tlFastForward(+new Date(e.t), +new Date(nx.t), k * Math.min(12, 2 + gapMin / 60 * 0.6));   // долго ничего — перемотка
-      else await wait(k * Math.min(3, 0.6 * Math.log10(1 + gapMin)));
+      const fk = behind(TL.ev.indexOf(e) + 1) ? 0.35 : 1;
+      if (gapMin > 90 && DAYNIGHT) await tlFastForward(+new Date(e.t), +new Date(nx.t), fk * k * Math.min(12, 2 + gapMin / 60 * 0.6));   // долго ничего — перемотка
+      else await wait(fk * k * Math.min(3, 0.6 * Math.log10(1 + gapMin)));
     }
   }
   TL.roaming = false; TL.ended = true;
@@ -3660,8 +3699,13 @@ function perchEdge(c) {                             // точка на краю 
   }
   return best;
 }
+// уже вызывает облачко (c.perching) — второй вызов ничего не делает, иначе прилетают два облачка и одно остаётся висеть
 async function tlPerch(c) {
-  if (Q.get('perch') === '0' || !BOARD.grid || c.perch) return;
+  if (Q.get('perch') === '0' || !BOARD.grid || c.perch || c.perching) return;
+  c.perching = true;
+  try { await tlPerchGo(c); } finally { c.perching = false; }
+}
+async function tlPerchGo(c) {
   const e = perchEdge(c); if (!e) return;
   const j = nearestFree(e.x - e.ox * 7, e.z - e.oz * 7, true); if (j < 0) return;
   const p = cellPos(j);
@@ -3835,7 +3879,7 @@ async function render(script, opt = {}) {
   };
   try {
     while (true) {
-      if (lead-- <= 0) advance(1 / fps);
+      if (lead-- <= 0) advance((opt.simrate || 1) / fps);         // &simrate=3 — мультик втрое быстрее (кадр — 3/fps с)
       for (let k = 0; k < 6; k++) await Promise.resolve();   // дать сценарию сделать следующий шаг
       draw();
       batch.push(jpeg()); i++;
@@ -3870,7 +3914,7 @@ Object.keys(clawdC.act).forEach(k => { window.clawd[k] = clawdC.act[k]; });
   if (!sc) return;
   document.getElementById('help').classList.add('hidden');
   if (Q.get('render')) {
-    try { document.title = 'DONE ' + await render(sc, {name: Q.get('render'), fps: +Q.get('fps') || 60, dur: +Q.get('dur') || 0}); }
+    try { document.title = 'DONE ' + await render(sc, {name: Q.get('render'), fps: +Q.get('fps') || 60, dur: +Q.get('dur') || 0, simrate: +Q.get('simrate') || 1}); }
     catch (e) { document.title = 'ERROR ' + e; fetch('/log', {method: 'POST', body: String(e)}); }
   } else if (Q.get('rec')) record(sc); else play(sc);
 })();
