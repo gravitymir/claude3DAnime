@@ -3762,7 +3762,8 @@ async function render(script, opt = {}) {
       batch.push(jpeg()); i++;
       if (batch.length >= 30) await flush();
       if (done && tail-- <= 0) break;
-      if (i > fps * 300) throw new Error('longer than 5 min');
+      if (opt.dur && i >= fps * opt.dur) break;                 // &dur=600 — обрезать на 10 минутах
+      if (!opt.dur && i > fps * 300) throw new Error('longer than 5 min');
     }
     await flush();
     const r = await fetch(`/encode?name=${name}&fps=${fps}`, {method: 'POST'});
@@ -3790,7 +3791,7 @@ Object.keys(clawdC.act).forEach(k => { window.clawd[k] = clawdC.act[k]; });
   if (!sc) return;
   document.getElementById('help').classList.add('hidden');
   if (Q.get('render')) {
-    try { document.title = 'DONE ' + await render(sc, {name: Q.get('render'), fps: +Q.get('fps') || 60}); }
+    try { document.title = 'DONE ' + await render(sc, {name: Q.get('render'), fps: +Q.get('fps') || 60, dur: +Q.get('dur') || 0}); }
     catch (e) { document.title = 'ERROR ' + e; fetch('/log', {method: 'POST', body: String(e)}); }
   } else if (Q.get('rec')) record(sc); else play(sc);
 })();

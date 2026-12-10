@@ -19,18 +19,21 @@ FFMPEG_DIR = r"C:\Users\gravi\ffmpeg\bin"
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("script")
+    ap.add_argument("script", help="сценарий .json или - (без сценария: например, лента из --q timeline=...)")
     ap.add_argument("name", nargs="?")
     ap.add_argument("--fps", type=int, default=60)
     ap.add_argument("--w", type=int, default=1280)
     ap.add_argument("--h", type=int, default=720)
-    ap.add_argument("--bg", default="pcb")
+    ap.add_argument("--bg", default="", help="pcb|dark|green; с платой (--q timeline=…) не нужен: pcb закрывает её")
     ap.add_argument("--timeout", type=float, default=900)
     ap.add_argument("--glasses", default="", help="0 = cool, 1 = star")
     ap.add_argument("--jelly", type=float, default=None)
     ap.add_argument("--octo", action="store_true", help="осьминожек на сцене")
     ap.add_argument("--term", action="store_true", help="терминальчик на сцене")
     ap.add_argument("--commit", default="", help="хэш коммита над осьминожком (или ref при --repo)")
+    ap.add_argument("--dur", type=float, default=0, help="обрезать ролик на стольких секундах (без него — не длиннее 5 мин)")
+    ap.add_argument("--q", action="append", default=[], help="ещё параметр страницы: --q timeline=timeline/out/x.json (можно несколько)")
+    ap.add_argument("--gpu", action="store_true", help="рисовать на видеокарте, а не в SwiftShader (быстрее)")
     ap.add_argument("--repo", default="", help="git-репозиторий: --commit читается как ref и сокращается до 7 знаков")
     a = ap.parse_args()
     if shutil.which("ffmpeg") is None and os.path.isdir(FFMPEG_DIR):
@@ -46,7 +49,8 @@ def main():
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), serve.H)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
-    params = {"scriptfile": rel, "render": name, "fps": a.fps, "w": a.w, "h": a.h, "bg": a.bg}
+    params = {"render": name, "fps": a.fps, "w": a.w, "h": a.h}
+    if a.bg: params["bg"] = a.bg
     if a.glasses: params["glasses"] = a.glasses
     if a.jelly is not None: params["jelly"] = a.jelly
     if a.octo: params["octo"] = 1
@@ -56,12 +60,17 @@ def main():
         if a.repo:
             c = subprocess.run(["git", "-C", a.repo, "rev-parse", "--short=7", c], capture_output=True, text=True, check=True).stdout.strip()
         params["commit"] = c
+    if a.dur: params["dur"] = a.dur
+    for kv in a.q:
+        k, _, v = kv.partition("="); params[k] = v
+    if a.script != "-": params["scriptfile"] = rel
     q = urllib.parse.urlencode(params)
     url = f"http://127.0.0.1:{port}/index.html?{q}"
     exe = next(p for p in CHROMES if os.path.exists(p))
     prof = tempfile.mkdtemp(prefix="clawd-chrome-")
     cmd = [exe, "--headless=new", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
-           "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-background-timer-throttling",
+           *(["--use-angle=d3d11", "--enable-gpu"] if a.gpu else ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"]),
+           "--disable-background-timer-throttling",
            "--disable-renderer-backgrounding", f"--window-size={a.w},{a.h}", url]
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
