@@ -897,9 +897,10 @@ const HERO_LOOKS = {
   station: {
     octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLight(m) ? 0xfff4d0 : 0xffd27a, 's-oe' + mxLight(m)), null] : [mxDark(m, mxLight(m) ? 0x8a8f96 : 0x4c5057, 's-o' + mxLight(m)), 0x1c1e22],
     brain: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.5 ? 0xffe8a5 : 0x2a2418, 's-be' + (mxLum(m) > 0.5)), null] : [mxDark(m, mxLum(m) > 0.45 ? 0xb4b9c0 : 0x8f949b, 's-b' + (mxLum(m) > 0.45)), 0x2c2f34],
-    clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0xffe8a5, 's-ce'), null] : [mxDark(m, 0xb0574b, 's-c'), 0x2c2f34],
+    clawd: () => [null, null],                                             // Клод на станции — обычный
     prop: (o, m) => [mxDark(m, mxLight(m) ? 0xa3a8af : 0x7a7f86, 's-p' + mxLight(m)), 0x2c2f34],
     glow: [0xffe8a5, 0xffc860],
+    extra: c => { if (c.kind === 'octo') stationTips(c); },
   },
 };
 const HERO = HERO_LOOKS[(Q.get('style') || 'galv').toLowerCase()] || null;   // оригинал (kicad) — герои свои обычные
@@ -1856,7 +1857,9 @@ function makeChar(name, kind, x0) {
       else { const dx = Math.sign(tc.st.x - st.x) || 1; st.lookT.x = dx; tc.st.lookT.x = -dx; }
       await wait(0.3);
       st.armsUpT = 1; st.sqV += 3; await wait(0.15);
-      await (c.kind === 'brain' && Q.get('idea') !== 'cable' ? rainbowSend(c, tc) : linkSend(c, tc, n));
+      if (c.kind === 'brain' && STYLE === 'station' && c.rider && c.rider.on && tc.kind === 'clawd' && !tc.perch && (Q.get('duel') === '1' || (Q.get('duel') !== '0' && Math.random() < 0.5)))
+        await saberDuel(c, tc);                                             // «Звёздные войны»: идея — через поединок на мечах
+      else await (c.kind === 'brain' && Q.get('idea') !== 'cable' ? rainbowSend(c, tc) : linkSend(c, tc, n));
       tc.st.lookT.y = 0.8; tc.act.jump(2, 'up');
       await wait(0.4); c.glow && c.glow(0); st.armsUpT = 0; st.lookT.x = 0; tc.st.lookT.x = 0;
       if (BOARD.grid) { st.faceHold = null; tc.st.faceHold = null; }
@@ -3038,8 +3041,79 @@ async function tlGemini(B) {
     colM.opacity = 0.58 * (1 - k * k);
   }, ease.lin); puff(at, 10, 0.4, 0xffe9a0); scene.remove(G); scene.remove(col); cg.dispose(); colM.dispose();
 }
+// ---------- «Звёздные войны» (стиль станция): световые мечи
+const SABER = {clawd: 0x2bff4a, brain: 0xff2020, octo: 0x2bff4a};
+function makeSaber(col, len = 10) {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshLambertMaterial({color: 0xb8bec6}), dark = new THREE.MeshLambertMaterial({color: 0x23262b});
+  const h = box(0.5, 1.5, 0.5, metal); h.position.y = 0.75; g.add(h);
+  for (const y of [0.35, 0.8]) { const r = box(0.58, 0.16, 0.58, dark); r.position.y = y; g.add(r); }
+  const em = box(0.64, 0.22, 0.64, dark); em.position.y = 1.5; g.add(em);
+  const blade = new THREE.Group(); blade.position.y = 1.6; g.add(blade);
+  const core = box(0.24, len, 0.24, new THREE.MeshBasicMaterial({color: new THREE.Color(col).lerp(new THREE.Color(0xffffff), 0.75)})); core.position.y = len / 2; blade.add(core);
+  const glow = box(0.62, len + 0.3, 0.62, new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending}));
+  glow.position.y = len / 2; blade.add(glow);
+  blade.scale.y = 0.001; g.userData.blade = blade; g.userData.tip = V3(0, len + 1.6, 0);
+  g.traverse(o => { o.userData.mx = 1; });
+  return g;
+}
+async function saberOn(c, col, holder) {
+  if (c.saber) return c.saber;
+  const s = makeSaber(col); holder = holder || (c.arms && c.arms[1]) || c.bodyG;
+  holder.add(s); s.position.set(0, -0.2, 0.6); s.rotation.x = 0.3; c.saber = s;
+  await tween(0.3, k => { s.userData.blade.scale.y = Math.max(0.001, k); }, ease.out);
+  return s;
+}
+async function saberOff(c) {
+  const s = c.saber; if (!s) return; c.saber = null;
+  await tween(0.25, k => { s.userData.blade.scale.y = Math.max(0.001, 1 - k); }, ease.in);
+  if (s.parent) s.parent.remove(s);
+}
+// Мозг спускается к Клоду на кресле, оба достают мечи — Клод зелёный, Мозг красный — и играючи фехтуют, Клод подпрыгивает;
+// осьминожек машет своим зелёным мечом, как болельщик; в конце мечи гаснут — идея передана
+async function saberDuel(B, C) {
+  const r = B.rider, O = chars.octo;
+  const rt = V3(1, 0, 0).applyQuaternion(cam.quaternion); rt.y = 0; rt.normalize();
+  r.goal = V3(C.st.x + rt.x * 9, C.st.y + 1.5, C.st.z + rt.z * 9);
+  const t0 = T; while (r.pos.distanceTo(r.goal) > 2.5 && T - t0 < 6) await wait(1 / 30);
+  r.hold++;
+  const face = () => { B.st.faceHold = Math.atan2(C.st.x - B.st.x, C.st.z - B.st.z); C.st.faceHold = Math.atan2(B.st.x - C.st.x, B.st.z - C.st.z); };
+  face(); C.wake();
+  const fan = O && !TL.busy.has(O) && !O.nap ? O : null;
+  await Promise.all([saberOn(C, SABER.clawd), saberOn(B, SABER.brain), fan ? saberOn(fan, SABER.octo, fan.legs && fan.legs[1]) : null]);
+  const dur = 6 + Math.random() * 2, start = T; let nextHop = T + 0.4, nextClash = T + 0.5;
+  while (T - start < dur && !TL.busy.has(C)) {
+    const t = T - start, sw = Math.sin(t * 7);
+    face();
+    if (C.saber) { C.saber.rotation.x = 0.3 + 0.9 * Math.max(0, sw); C.saber.rotation.z = -0.8 * sw; }
+    if (B.saber) { B.saber.rotation.x = 0.3 + 0.9 * Math.max(0, -sw); B.saber.rotation.z = 0.8 * sw; }
+    if (fan && fan.saber) fan.saber.rotation.z = Math.sin(t * 5) * 0.9;           // болельщик машет
+    B.st.leanT = 0.6 * sw;
+    if (T > nextHop) { nextHop = T + 0.8 + Math.random() * 0.6; C.act.jump(1.2 + Math.random() * 1.3); }
+    if (T > nextClash) { nextClash = T + 0.55 + Math.random() * 0.4;
+      const m = C.holdPos().add(B.holdPos()).multiplyScalar(0.5); m.y += 2;
+      puff(m, 6, 0.35, Math.random() < 0.5 ? 0xfff4c0 : 0xffffff); }
+    await wait(1 / 30);
+  }
+  B.st.leanT = 0;
+  await Promise.all([saberOff(C), saberOff(B), fan ? saberOff(fan) : null]);
+  B.st.faceHold = null; C.st.faceHold = null;
+  r.hold = Math.max(0, r.hold - 1); r.goal = null;
+}
+// осьминожек на станции: кончики щупалец светятся тёплым, как окна и отверстия платы
+function stationTips(c) {
+  const core = new THREE.MeshBasicMaterial({color: 0xfff2c8});
+  const halo = new THREE.MeshBasicMaterial({color: 0xffc860, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending});
+  const LH = c.legH, hs = [];
+  (c.legs || []).forEach(g => { const sx = g.position.x < 0 ? -1 : 1;
+    for (const zz of [-1.1, 1.1]) { const t = box(0.34, 0.34, 0.34, core); t.position.set(sx * 0.95, -LH + 0.22, zz); g.add(t);
+      const h = box(0.8, 0.8, 0.8, halo); h.position.copy(t.position); g.add(h); hs.push(h); }
+    g.traverse(o => { o.userData.mx = 1; }); });
+  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 2.2); halo.opacity = 0.3 + 0.25 * k; requestAnimationFrame(step); }; step();
+}
 async function rainbowSend(a, b) {
-  const COLS = [0xff4d4d, 0xff9f1c, 0xffe14d, 0x4fdc6a, 0x4fa8ff, 0xa66bff], N = 28;
+  const COLS = STYLE === 'station' ? [0xff2020, 0xffe14d, 0x2bff4a, 0x22d8ff, 0x2a6bff, 0xc040ff]   // станция: цвета световых мечей
+    : [0xff4d4d, 0xff9f1c, 0xffe14d, 0x4fdc6a, 0x4fa8ff, 0xa66bff], N = 28;
   const dist0 = a.holdPos().distanceTo(b.holdPos()), W = Math.max(0.16, Math.min(0.42, dist0 * 0.025));   // рядом — тоньше
   const mats = COLS.map(col => new THREE.MeshBasicMaterial({color: col}));
   const segs = [];                                            // N отрезков × 6 полос, полосы друг над другом
