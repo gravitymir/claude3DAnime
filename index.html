@@ -33,9 +33,9 @@
   #vcube.matrix canvas { filter: drop-shadow(0 0 5px #3cff7899); }
   #vcube.matrix button { background: rgba(0,10,4,.88); color: #3cff78; border-color: #3cff7866; box-shadow: 0 0 6px #3cff7844; }
   #vcube.matrix button:hover { color: #d8ffe0; border-color: #3cff78; box-shadow: 0 0 10px #3cff78; }
-  #stylebar { position: fixed; right: 20px; bottom: 44px; z-index: 6; font: 13px system-ui, sans-serif; }
+  #stylebar { position: fixed; right: 40px; top: 335px; z-index: 6; font: 13px system-ui, sans-serif; }
   #stylebar .sb { background: rgba(22,27,34,.9); color: #e6edf3; border: 1px solid #58a6ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
-  #stylebar .menu { position: absolute; right: 0; bottom: 38px; width: 300px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 6px; }
+  #stylebar .menu { position: absolute; right: 0; top: 38px; width: 300px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 6px; }
   #stylebar .menu button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 10px; background: #1c2129; color: #e6edf3;
     border: 1px solid #30363d; border-radius: 8px; cursor: pointer; font: inherit; }
   #stylebar .menu button small { display: block; color: #8b949e; font-size: 11px; margin-top: 2px; }
@@ -74,8 +74,14 @@ if (BOARD_MODE) {
   THREE.Color.prototype.setHex = function (h) { setHex.call(this, h); return this.convertSRGBToLinear(); };
 }
 const renderer = new THREE.WebGLRenderer({canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true});
-renderer.setPixelRatio(1);
+// чёткость: кадр W×H рисуется в разрешении экрана (как в kroute — devicePixelRatio), а не растягивается — иначе дорожки
+// расплываются; с &w= (запись видео) или &sharp=1 — ровно W×H
+const sharpK = () => (Q.get('w') || Q.get('sharp')) ? +(Q.get('sharp') || 1)
+  : Math.max(1, Math.min(3, (window.devicePixelRatio || 1) * (document.getElementById('stage').clientWidth || innerWidth) / W));
+renderer.setPixelRatio(sharpK());
 renderer.setSize(W, H, false);
+addEventListener('resize', () => { const k = sharpK(); if (Math.abs(k - renderer.getPixelRatio()) < 0.05) return;
+  renderer.setPixelRatio(k); renderer.setSize(W, H, false); if (MX.comp) { MX.comp.setPixelRatio(k); MX.comp.setSize(W, H); } });
 const scene = new THREE.Scene();
 
 // ---------- камера: ортографическая, как в изометрии на картинках
@@ -956,8 +962,12 @@ async function mxBloom() {
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
   for (const f of ['shaders/CopyShader.js', 'shaders/LuminosityHighPassShader.js', 'shaders/GammaCorrectionShader.js',
     'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js', 'postprocessing/ShaderPass.js', 'postprocessing/UnrealBloomPass.js']) await loadScript(CDN + f);
-  const size = renderer.getSize(new THREE.Vector2()), comp = new THREE.EffectComposer(renderer);
-  comp.setSize(size.x, size.y);
+  // буферы с плавающей точкой, как в kroute (three r160): яркость антенны, светодиодов, отверстий выше 1 не срезается
+  // и честно расплывается свечением; в 8 битах она обрезалась до 1 и почти не светилась
+  const size = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio();
+  const rt = new THREE.WebGLRenderTarget(size.x * pr, size.y * pr, {type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat});
+  const comp = new THREE.EffectComposer(renderer, rt);
+  comp.setPixelRatio(pr); comp.setSize(size.x, size.y);
   comp.addPass(new THREE.RenderPass(scene, cam));
   comp.addPass(new THREE.UnrealBloomPass(size, +(Q.get('bloom') || 0.6), 0.35, LOOK.bloom));
   comp.addPass(new THREE.ShaderPass(THREE.GammaCorrectionShader));   // рендер в буфер — без sRGB, кодируем в конце
