@@ -285,6 +285,9 @@ function fetchBoard(url) {
     const g = gltf.scene;
     g.scale.setScalar(1000 / 1.225 * WORLD); g.updateMatrixWorld(true);   // WORLD: плата — большой уровень, герои размером с деталь
     g.traverse(o => { if (o.isLight) o.intensity *= 0.02; });   // свет шпилей в r128 без physicallyCorrectLights слишком яркий
+    g.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => {     // KHR_materials_emissive_strength: r128 его не читает — антенна, светодиоды, отверстия гасли
+      const k = m.userData && m.userData.gltfExtensions && m.userData.gltfExtensions.KHR_materials_emissive_strength;
+      if (k && m.emissive) m.emissiveIntensity = k.emissiveStrength; }); });
     return g;
   })();
 }
@@ -814,6 +817,7 @@ function mxApply(root, rule) {
 const mxDark = (orig, col, key = 'd', em = 0, emI = 0) => mxMat(orig, key, () => new THREE.MeshLambertMaterial({color: col, emissive: em, emissiveIntensity: emI,
   transparent: orig.transparent, opacity: orig.opacity, side: orig.side}));
 const mxBasic = (orig, col, key) => mxMat(orig, key, () => new THREE.MeshBasicMaterial({color: col, transparent: orig.transparent, opacity: orig.opacity}));
+function mxInLegs(c, o) { const E = c.legs || []; let p = o; while (p && p !== c.root) { if (E.includes(p)) return true; p = p.parent; } return false; }
 function mxInEyes(c, o) { const E = c.mxEyes || []; let p = o; while (p && p !== c.root) { if (E.includes(p)) return true; p = p.parent; } return false; }
 const mxStd = (orig, col, key, metal, rough, em = 0) => mxMat(orig, key, () => new THREE.MeshStandardMaterial({color: col, metalness: metal, roughness: rough,
   emissive: em, transparent: orig.transparent, opacity: orig.opacity, side: orig.side}));
@@ -824,12 +828,16 @@ const mxLight = m => mxLum(m) > 0.55;
 const HERO_LOOKS = {
   // матрица: осьминожек чёрный с красными глазами, Мозг светится зелёным, Клод тёмный с ярко-зелёными рёбрами
   matrix: {
-    octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLight(m) ? 0xff9a9a : 0xff1a1a, 'm-oe' + mxLight(m)), null] : [mxDark(m, 0x050505, 'm-od'), 0x1c3a26],
+    octo: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLight(m) ? 0xff9a9a : 0xff1a1a, 'm-oe' + mxLight(m)), null]
+      : mxInLegs(c, o) ? [mxDark(m, 0x5a626c, 'm-ol', 0x1a1e24, 1), 0x9aa4ae]                  // щупальца — металл, как у стражей
+      : [mxDark(m, 0x050505, 'm-od'), 0x1c3a26],
     brain: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, mxLum(m) > 0.5 ? 0xc8ffd4 : 0x00330f, 'm-be' + (mxLum(m) > 0.5)), null]
+      : (c.arms || []).includes(o) ? [mxDark(m, 0x0a0a0b, 'm-sleeve'), 0x1c3a26]                  // рукава плаща
       : [mxDark(m, mxLum(m) > 0.45 ? 0x1fa046 : 0x127a32, 'm-bd' + (mxLum(m) > 0.45), 0x22ff66, 0.45), 0xa8ffbc],
     clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0x39ff6a, 'm-ce'), null] : [mxDark(m, 0x07160c, 'm-cd'), 0x39ff6a],
     prop: (o, m) => [mxDark(m, mxLight(m) ? 0x0c2414 : 0x06120a, 'm-p' + mxLight(m)), 0x9dffb5],
     glow: [0x7dffa0, 0x22ff66],
+    extra: c => { if (c.kind === 'brain') morpheus(c); if (c.kind === 'octo') sentinelLegs(c); },
   },
   // киберпанк: тёмное стекло с неоном — Клод с розовыми рёбрами и голубыми глазами, Мозг фиолетовый светящийся,
   // осьминожек тёмный с голубыми рёбрами и розовыми глазами, предметы — тёмно-фиолетовые с голубым неоном
@@ -874,6 +882,48 @@ const mxProp = (o, m) => {
   return HERO.prop(o, m);
 };
 // скелет Клода для рентгена: позвоночник, три ребра, косточки в ручках и ножках — «косточки» с шишечками на концах
+// Мозг-Морфеус для «матрицы»: длинный чёрный кожаный плащ снизу (полы до земли, лацканы, разрез спереди)
+// и маленькие круглые чёрные очки-пенсне без дужек
+// осьминожек-страж для «матрицы»: металлические щупальца из сегментов с тёмными кольцами и красными светящимися кончиками
+function sentinelLegs(c) {
+  const ring = new THREE.MeshLambertMaterial({color: 0x1e2228}), tipM = new THREE.MeshBasicMaterial({color: 0xff2020});
+  const halo = new THREE.MeshBasicMaterial({color: 0xff3030, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending});
+  const LH = c.legH, tips = [];
+  (c.legs || []).forEach(g => {
+    const sx = g.position.x < 0 ? -1 : 1;
+    for (const y of [-0.35, -0.8, -1.25]) { const r = box(0.86, 0.12, 2.56, ring); r.position.y = y; g.add(r); }
+    for (const zz of [-1.1, 1.1]) {
+      const t = box(0.34, 0.34, 0.34, tipM); t.position.set(sx * 0.95, -LH + 0.22, zz); g.add(t);
+      const h = box(0.75, 0.75, 0.75, halo); h.position.copy(t.position); g.add(h); tips.push(h);
+    }
+    g.traverse(o => { o.userData.mx = 1; });
+  });
+  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 5); halo.opacity = 0.25 + 0.35 * k; tips.forEach(h => h.scale.setScalar(0.85 + 0.3 * k)); requestAnimationFrame(step); }; step();
+}
+function morpheus(c) {
+  const H = c.bodyH, LH = c.legH, W = 9.6, D = 5, top = H * 0.28, z = D / 2;
+  const coat = new THREE.MeshLambertMaterial({color: 0x0a0a0b}), lap = new THREE.MeshLambertMaterial({color: 0x1a1a1c});
+  const G = new THREE.Group(); G.userData.mx = 1; c.bodyG.add(G);
+  const add = (w, h, d, x, y, zz, m, rz = 0) => { const b = box(w, h, d, m); b.position.set(x, y, zz); b.rotation.z = rz; G.add(b); return b; };
+  const hgt = top + LH + 0.1, cy = (top - LH - 0.1) / 2;
+  add(W + 0.5, hgt, D + 0.5, 0, cy, 0, coat);                                  // корпус плаща
+  add(W + 1.1, 0.5, D + 1.0, 0, -LH + 0.15, 0, coat);                          // полы чуть расходятся книзу
+  add(0.12, hgt, 0.1, 0, cy, z + 0.3, lap);                                    // разрез спереди
+  for (const s of [-1, 1]) add(1.0, 1.7, 0.12, s * 0.9, top - 0.55, z + 0.3, lap, s * 0.5);   // лацканы
+  for (const y of [top - 1.0, top - 1.9]) add(0.22, 0.22, 0.1, 0.45, y, z + 0.33, lap);        // пуговицы
+  const edges = new THREE.LineBasicMaterial({color: 0x1c3a26});
+  G.children.forEach(b => { const l = new THREE.LineSegments(new THREE.EdgesGeometry(b.geometry), edges); b.add(l); });
+  // очки: две маленькие круглые чёрные линзы с бликом, тонкая оправа и перемычка
+  const lensM = new THREE.MeshBasicMaterial({color: 0x050505}), rimM = new THREE.MeshLambertMaterial({color: 0x2a2a2a}), glint = new THREE.MeshBasicMaterial({color: 0x9dffb5});
+  const GL = new THREE.Group(); GL.position.set(0, H * 0.5, z + 0.18); GL.userData.mx = 1; c.bodyG.add(GL);
+  for (const s of [-1, 1]) {
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.1, 20), lensM); lens.rotation.x = Math.PI / 2; lens.position.x = s * 1.55; GL.add(lens);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.07, 6, 24), rimM); rim.position.set(s * 1.55, 0, 0.04); GL.add(rim);
+    const g = box(0.22, 0.12, 0.05, glint); g.position.set(s * 1.55 - 0.3, 0.32, 0.08); g.rotation.z = 0.5; GL.add(g);
+  }
+  const br = box(1.0, 0.1, 0.08, rimM); br.position.set(0, 0.1, 0.04); GL.add(br);
+  GL.traverse(o => { o.userData.mx = 1; }); G.traverse(o => { o.userData.mx = 1; });
+}
 function xraySkeleton(c) {
   const m = new THREE.MeshLambertMaterial({color: 0xf4f0e4, emissive: 0xfff8e8, emissiveIntensity: 0.35});
   const bone = (parent, len, axis, x, y, z) => {                         // стержень + по две шишечки на каждом конце
@@ -2215,6 +2265,7 @@ function step(dt) {
   const camK = 260 / CAM_OFF.length();
   cam.position.set(camX + camPan.x + CAM_OFF.x * camK, camPan.y + CAM_OFF.y * camK, camZ + camPan.z + CAM_OFF.z * camK);
   cam.lookAt(camX + camPan.x, 3 + camPan.y, camZ + camPan.z);
+  try { if (DAY.place && DAY.sunG.parent) DAY.place(); } catch (e) {}   // солнце и луна — по уже сдвинутой камере
   for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].end <= T) { waiters[i].r(); waiters.splice(i, 1); }
 }
 camX = Object.values(chars).reduce((a, c) => a + c.st.x, 0) / Object.values(chars).length;
@@ -2526,16 +2577,20 @@ function dayStep(dt) {
   const d = new Date(TL.clock), h = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
   const th = (h - 6) / 24 * Math.PI * 2, el = Math.sin(th);                 // 6:00 — восход, 12:00 — зенит, 18:00 — закат
   // дуга в плоскости экрана (камера ортогональная): всегда в кадре, за платой, при любом зуме и повороте
+  // ставится после того, как камера в этом кадре сдвинулась (иначе при вращении луна отстаёт на кадр и дёргается)
+  DAY.rays.rotation.z += dt * (TL.ff ? 3 : 0.4);
+  DAY.place = () => { if (!DAY.sunG.visible && !DAY.moonG.visible) return;
+  cam.updateMatrixWorld();
   const hw = VIEW / 2 / cam.zoom, hh2 = hw * H / W;
   const fw = V3(0, 0, -1).applyQuaternion(cam.quaternion), rt = V3(1, 0, 0).applyQuaternion(cam.quaternion), up = V3(0, 1, 0).applyQuaternion(cam.quaternion);
   const base = cam.position.clone().addScaledVector(fw, cam.far * 0.8);
   const place = (o, a) => { o.position.copy(base).addScaledVector(rt, -Math.cos(a) * hw * 0.82).addScaledVector(up, (Math.sin(a) * 0.42 + 0.3) * hh2);
     o.quaternion.copy(cam.quaternion); o.scale.setScalar(1 / cam.zoom); };
   place(DAY.sunG, th); place(DAY.moonG, th + Math.PI);
-  DAY.rays.rotation.z += dt * (TL.ff ? 3 : 0.4);
   const fade = e2 => Math.max(0.001, Math.min(1, (e2 + 0.12) / 0.25));       // у горизонта светило тает
-  DAY.sunG.scale.multiplyScalar(fade(el)); DAY.moonG.scale.multiplyScalar(fade(-el));
+  DAY.sunG.scale.multiplyScalar(fade(el)); DAY.moonG.scale.multiplyScalar(fade(-el)); };
   DAY.sunG.visible = el > -0.12; DAY.moonG.visible = el < 0.12;
+  DAY.place();
   const dayK = Math.max(0, Math.min(1, (el + 0.15) / 0.5)), duskK = Math.max(0, 1 - Math.abs(el) / 0.3);
   DAY.c.copy(DAY.night).lerp(DAY.day, dayK).lerp(DAY.dusk, duskK * 0.6);
   scene.background = DAY.c;
@@ -2736,6 +2791,9 @@ function makeChair() {
     for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) { const x = -4.4 + k * 2.2 + (r % 2) * 1.1; if (x < 5.4) tuft(x, 0.84, -2.5 + r * 2.2, -Math.PI / 2); }   // сиденье
     for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) tuft(sx * 8.4, 2.94, -2.8 + k * 2.8, -Math.PI / 2);                                              // подлокотники
     g.userData.mxKeep = 1;
+    const red = new THREE.LineBasicMaterial({color: 0xff3a3a, transparent: true, opacity: 0.7});   // рёбра — мягко светятся красным
+    g.children.slice().forEach(b => { if (b.isMesh && b.geometry.type === 'BoxGeometry' && b.material !== btn && b.material !== seam)
+      b.add(new THREE.LineSegments(new THREE.EdgesGeometry(b.geometry), red)); });
   }
   add(1.4, 0.6, 1.4, 8.4, 3.2, 3, steel);                                                             // основание джойстика
   const pivot = new THREE.Group(); pivot.position.set(8.4, 3.5, 3); g.add(pivot);
