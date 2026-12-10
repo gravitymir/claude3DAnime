@@ -89,6 +89,7 @@ const VIEW = +Q.get('view') || (BOARD_MODE ? 56 : 40);                    // ш�
 const cam = new THREE.OrthographicCamera(-VIEW / 2, VIEW / 2, VIEW / 2 * H / W, -VIEW / 2 * H / W, 1, 1200);
 const CAM_OFF = new THREE.Vector3(30, 26, 40);
 let camFollow = true, camX = 0, camZ = 0, camAuto = 1, camUser = 1;
+const CAM_K = 1 / (+Q.get('camfar') || 1.2);   // камера на 20% дальше (&camfar=1 — как было, &camfar=1.5 — ещё дальше)
 // камера мышью, как в Blender: колесо — ближе/дальше, зажатое колесо — вращать вокруг сцены,
 // Shift + зажатое колесо — сдвигать вдоль экрана; левая кнопка тоже вращает; двойной клик — исходный вид
 const camPan = new THREE.Vector3();
@@ -925,7 +926,7 @@ function sentinelLegs(c) {
     }
     g.traverse(o => { o.userData.mx = 1; });
   });
-  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 5); halo.opacity = 0.25 + 0.35 * k; tips.forEach(h => h.scale.setScalar(0.85 + 0.3 * k)); requestAnimationFrame(step); }; step();
+  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 5); halo.opacity = 0.25 + 0.35 * k; tips.forEach(h => h.scale.setScalar(0.85 + 0.3 * k)); sceneRAF(step); }; step();
 }
 function morpheus(c) {
   const H = c.bodyH, LH = c.legH, W = 9.6, D = 5, top = H * 0.28, z = D / 2;
@@ -972,10 +973,15 @@ function mxBrainGlow(c, [c1, c2]) {                                     // св�
   const slit = box(0.45, H * 0.55, 5.2, m); slit.position.set(0, H * 0.82, 0); slit.userData.mx = 1; c.bodyG.add(slit);
   const halo = box(1.4, H * 0.4, 5.6, new THREE.MeshBasicMaterial({color: c2, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending}));
   halo.position.set(0, H * 0.95, 0); halo.userData.mx = 1; c.bodyG.add(halo);
-  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 3.2); m.opacity = 0.55 + 0.4 * k; halo.material.opacity = 0.12 + 0.2 * k; requestAnimationFrame(step); }; step();
+  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 3.2); m.opacity = 0.55 + 0.4 * k; halo.material.opacity = 0.12 + 0.2 * k; sceneRAF(step); }; step();
 }
 // свечение, как в 3D kroute: UnrealBloom поверх сцены (только в «матрице»; &bloom=0 — без него)
+// sceneRAF(f) — как requestAnimationFrame, но f вызывается перед каждой отрисовкой сцены: в покадровом рендере
+// (&render) кадров сцены больше, чем кадров браузера, и всё, что следует за героями (трубочка, хэш, пламя), не отстаёт
+var SCENE_Q = [];
+function sceneRAF(f) { SCENE_Q.push(f); }
 function draw() {
+  const q = SCENE_Q; SCENE_Q = []; for (const f of q) { try { f(); } catch (e) { console.error(e); } }
   if (HERO && Q.get('heroes') !== '0' && Object.values(chars).some(c => !c.mxDone)) { MX.t = 1; mxSweep(0); }   // новый герой — сразу в стиле, до первого кадра
   if (MX.comp) MX.comp.render(); else renderer.render(scene, cam); }
 async function mxBloom() {
@@ -1465,12 +1471,13 @@ function makeBubble(text) {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const mW = new THREE.MeshLambertMaterial({color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.25});
   const mE = new THREE.MeshLambertMaterial({color: 0x2a2340});
-  const n = [...text].length, W = Math.max(2.6, n * 1.8 + 1.2), H = 3.2, D = 0.6, r = 0.45;
+  const t = makeText(text, {px: 0.36, color: 0xff4d6d, shade: 0x7a1030});
+  const W = Math.max(2.6, t.userData.width + 1.6), H = 3.2, D = 0.6, r = 0.45;
   const slab = (w, h, x, y) => { const b = box(w, h, D, mW); b.position.set(x, y, 0); body.add(b);
     const e = box(w + 0.2, h + 0.2, D * 0.6, mE); e.position.set(x, y, -D * 0.3); body.add(e); };
   slab(W, H - 2 * r, 0, H / 2); slab(W - 2 * r, H, 0, H / 2);                  // крест из двух плашек — углы срезаны
   [[-0.5, -0.45], [-0.95, -0.85]].forEach(([x, y], i) => slab(0.8 - i * 0.35, 0.5, x, y + 0.1));   // хвостик
-  const t = makeText(text, {px: 0.36, color: 0xff4d6d, shade: 0x7a1030}); t.position.set(0, H / 2 - 1.25, D * 0.5);
+  t.position.set(0, H / 2 - 1.25, D * 0.5);
   g.add(t); g.userData.letters = t.userData.letters; g.userData.body = body;
   return g;
 }
@@ -1613,14 +1620,38 @@ const FONT = (() => {
   return F;
 })();
 // makeText('b45a75c') — группа, низ текста на y = 0, по центру x; каждая буква — своя подгруппа (для появления по одной)
+// эмодзи в облачках — цветные пиксельные значки 7×7 (буква — цвет): makeText('😊👍') и say('🏁GO')
+const ICON_COL = {y: 0xffd23f, o: 0xff9f1c, k: 0x2a2340, w: 0xffffff, p: 0x9aa0ab, r: 0xff4d6d, g: 0x4fdc6a, b: 0x4fa8ff};
+const ICONS = {
+  '😊': ['.yyyyy.', 'yyyyyyy', 'ykyyyky', 'yyyyyyy', 'rkyyykr', 'yykkkyy', '.yyyyy.'],   // улыбка с румянцем
+  '😄': ['.yyyyy.', 'yyyyyyy', 'ykyyyky', 'yyyyyyy', 'ykkkkky', 'yykrkyy', '.yyyyy.'],   // смеётся
+  '🏁': ['pkwkwkw', 'pwkwkwk', 'pkwkwkw', 'pwkwkwk', 'p......', 'p......', 'p......'],   // клетчатый флаг: старт!
+  '👍': ['...o...', '..oo...', '..oo...', 'ooooooo', 'oooooo.', 'oooooo.', '.oooo..'],   // палец вверх
+  '❤': ['.rr.rr.', 'rrrrrrr', 'rrrrrrr', 'rrrrrrr', '.rrrrr.', '..rrr..', '...r...'],
+  '⭐': ['...y...', '...y...', 'yyyyyyy', '.yyyyy.', '..yyy..', '.yy.yy.', 'yy...yy'],
+  '✓': ['......g', '.....gg', 'g...gg.', 'gg.gg..', '.ggg...', '..g....', '.......'],
+  '💡': ['.yyyyy.', 'yyywyyy', 'yywyyyy', 'yyyyyyy', '.yyyyy.', '..ppp..', '..ppp..'],
+  '🤝': ['.......', 'oo...yy', 'ooo.yyy', '.ooyyy.', '..oyy..', '.......', '.......'],
+};
 function makeText(str, opt = {}) {
   const P = opt.px || 0.3, D = opt.depth || 0.55;
   const mFront = new THREE.MeshLambertMaterial({color: opt.color || 0xffd23f});
   const mBack = new THREE.MeshLambertMaterial({color: opt.shade || 0x9a5b12});
   const g = new THREE.Group(), letters = [];
-  const chars = [...String(str).toUpperCase()], adv = 6 * P, W = chars.length * adv - P;
+  const chars = [...String(str).toUpperCase()].filter(ch => ch !== '️');
+  const wOf = ch => (ICONS[ch] ? 8 : 6) * P, W = chars.reduce((a, ch) => a + wOf(ch), 0) - P;
+  let cx = -W / 2;
   chars.forEach((ch, i) => {
-    const L = new THREE.Group(); L.position.x = -W / 2 + i * adv + 2.5 * P; g.add(L); letters.push(L);
+    const L = new THREE.Group(), ic = ICONS[ch]; L.position.x = cx + (ic ? 3.5 : 2.5) * P; cx += wOf(ch); g.add(L); letters.push(L);
+    if (ic) {                                                       // значок: каждый пиксель своего цвета, тень тёмная
+      ic.forEach((row, r) => [...row].forEach((cc, k) => {
+        if (cc === '.') return;
+        const x = (k - 3) * P, y = (6 - r + 0.5) * P;
+        const f = box(P, P, D, iconMat(cc)); f.position.set(x, y, 0); f.userData.mx = 1; L.add(f);   // стиль не перекрашивает
+        const b = box(P, P, D, iconMat('k')); b.position.set(x + P * 0.3, y - P * 0.3, -D * 0.45); b.userData.mx = 1; L.add(b);
+      }));
+      return;
+    }
     const gl = FONT[ch]; if (!gl) return;
     gl.forEach((row, r) => [...row].forEach((cc, k) => {
       if (cc !== '#') return;
@@ -1632,6 +1663,16 @@ function makeText(str, opt = {}) {
   g.userData.letters = letters; g.userData.width = W;
   return g;
 }
+const ICON_MATS = {};
+function iconMat(c) { return ICON_MATS[c] || (ICON_MATS[c] = new THREE.MeshLambertMaterial({color: ICON_COL[c], emissive: ICON_COL[c], emissiveIntensity: 0.15})); }
+// Мозг сотрудничает, а не только кричит: «!» остаётся, но через раз — улыбка, палец, флаг «старт», сердечко…
+const BRAIN_SAY = {
+  request: ['!!', '!', '😊', '👍', '🏁GO', '💡', '😄', '⭐', '🤝'],
+  yes: ['!', '👍', 'OK', '😊', '🏁GO', '✓'],
+  no: ['!?', '?', '...'],
+  idle: ['!', '!?', '😊', '👍', '❤', '💡', '🏁', '⭐', '😄'],
+};
+function brainLine(kind) { const a = BRAIN_SAY[kind]; return a[Math.floor(Math.random() * a.length)]; }
 
 function updateProps(dt) {
   updateTweens(dt);
@@ -1888,7 +1929,7 @@ function makeChar(name, kind, x0) {
       const g = makeBubble(String(text)), S = 2; g.scale.setScalar(S); scene.add(g);
       g.rotation.y = Math.atan2(CAM_OFF.x, CAM_OFF.z);                    // лицом к зрителю
       let live = true;
-      const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9 + Math.sin(T * 6) * 0.08, p.z); g.quaternion.copy(cam.quaternion); requestAnimationFrame(follow); };
+      const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9 + Math.sin(T * 6) * 0.08, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
       follow();
       const Ls = g.userData.letters; Ls.forEach(L => L.scale.setScalar(0.001));
       await tween(0.25, k => { g.userData.body.scale.setScalar(Math.max(0.001, ease.back(k))); }, ease.lin);
@@ -2289,8 +2330,8 @@ function step(dt) {
     const span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs2) - Math.min(...zs2)) * 1.2) + 6 + Math.max(0, ...Lc.map(c => c.st.y)) * 0.8;
     camAuto = lerp(camAuto, Math.max(0.1, Math.min(1, VIEW / span)), dt * 1.5);
   }
-  if (cam.zoom !== camAuto * camUser) {
-    cam.zoom = camAuto * camUser; cam.updateProjectionMatrix();
+  if (cam.zoom !== camAuto * camUser * CAM_K) {
+    cam.zoom = camAuto * camUser * CAM_K; cam.updateProjectionMatrix();
     try { for (const h of [TL.hud, TL.top]) if (h) { h.mesh.scale.setScalar(1 / cam.zoom); h.mesh.position.y = h.y0 / cam.zoom; } } catch (e) {}   // TL объявлен ниже — до старта ленты его ещё нет
   }
   // камера ортогональная: отодвигаем её далеко по тому же направлению — картинка та же, но высокие облака и кресло
@@ -2308,7 +2349,7 @@ applyBg();
 // События идут по порядку; у каждого поле board — версия платы на тот момент, её .glb ставится на сцену.
 // &tlfrom=2026-12-08 &tlto=2026-12-09 — отрезок по времени (UTC), &tlonly=board — только смены платы,
 // &tlspeed=2 — вдвое быстрее, &tlkinds=request,problem,... — какие события показывать.
-const TL = {data: null, glb: {}, hud: null, ev: [], board: null, busy: new Set(), used: new Map()};
+const TL = {data: null, glb: {}, hud: null, ev: [], board: null, busy: new Set(), used: new Map(), gone: []};
 const TL_KIND = {
   request: ['REQUEST', '#ffd36e', 2.4], peer: ['MAIL FROM', '#8fd0ff', 1.8], send: ['MAIL TO', '#8fd0ff', 1.4],
   problem: ['PROBLEM', '#ff6a6a', 1.8], fix: ['FIXED', '#7dff9a', 1.6], route: ['ROUTING', '#c9a2ff', 1.6],
@@ -2395,14 +2436,28 @@ function tlCaption(e) {
 async function tlSwap(hash) {
   const url = TL.glb[hash] || hash;
   if (!url || BOARD.url === url && BOARD.g) return [];
-  const was = {};                                     // где стояли детали в прошлой версии
-  for (const [r, p] of Object.entries(BOARD.parts || {})) was[r] = p.box.getCenter(V3());
+  tlGoneClear();                                      // прошлые «улетающие» так и не сняли — убрать
+  const was = {}, wasS = {}, wasO = {};               // где стояли детали в прошлой версии, какого размера
+  if (BOARD.g) BOARD.g.updateMatrixWorld(true);
+  for (const [r, p] of Object.entries(BOARD.parts || {})) { was[r] = p.box.getCenter(V3()); wasS[r] = p.box.getSize(V3()); wasO[r] = p.o; }
   const first = !BOARD.g;
   await loadBoard(url); TL.board = hash;
-  // новые и сдвинутые детали: их «ставит» Клод (tlBuild). Если сменилось почти всё — это другая плата, не стройка
-  let fresh = first ? [] : Object.keys(BOARD.parts).filter(r => !was[r] || was[r].distanceTo(BOARD.parts[r].box.getCenter(V3())) > 1.5);
-  if (fresh.length > Object.keys(BOARD.parts).length * 0.6) fresh = [];
+  // новые, сдвинутые и заменённые (другой размер) детали: их «ставит» Клод (tlBuild).
+  // Убранные, сдвинутые и заменённые старые — остаются на месте призраками, Клод их снимает и они улетают вверх.
+  // Если сменилось почти всё — это другая плата, не стройка
+  const moved = r => was[r].distanceTo(BOARD.parts[r].box.getCenter(V3())) > 1.5
+    || wasS[r].distanceTo(BOARD.parts[r].box.getSize(V3())) > 0.6;
+  let fresh = first ? [] : Object.keys(BOARD.parts).filter(r => !was[r] || moved(r));
+  let gone = first ? [] : Object.keys(was).filter(r => !BOARD.parts[r] || moved(r));
+  if (fresh.length > Object.keys(BOARD.parts).length * 0.6) fresh = gone = [];
   for (const r of fresh) BOARD.parts[r].o.visible = false;
+  TL.gone = gone.map(r => {                           // копия старой детали там, где она стояла
+    const gh = wasO[r].clone(); wasO[r].matrixWorld.decompose(gh.position, gh.quaternion, gh.scale);
+    gh.visible = true; scene.add(gh);
+    const key = '×' + r, box = new THREE.Box3().setFromObject(gh);
+    BOARD.parts[key] = {ref: key, box, h: box.max.y, o: gh, ghost: true};
+    return key;
+  });
   const taken = [];
   for (const c of Object.values(chars)) {
     if (c.sky) continue;
@@ -2415,8 +2470,21 @@ async function tlSwap(hash) {
   if (next) fetchBoard(TL.glb[next.board]).catch(() => {});
   return fresh;
 }
-// деталь падает на своё место с подскоком и облачком пыли
+// старая деталь (призрак '×R5') отрывается от платы, крутится и улетает вверх
+async function tlLift(key) {
+  const p = BOARD.parts[key]; if (!p || p.lifting) return; p.lifting = true;
+  const o = p.o, y0 = o.position.y, s0 = o.scale.clone(), r0 = o.rotation.y, c = p.box.getCenter(V3());
+  puff(c.clone().setY(p.h + 0.3), 10, 0.5, 0xc9c3d8);
+  await tween(0.2, k => { o.position.y = y0 + 0.8 * Math.sin(k * Math.PI / 2); }, ease.lin);          // дёрнулась, отклеилась
+  await tween(0.9, k => { o.position.y = y0 + 0.8 + 30 * k * k; o.rotation.y = r0 + k * 5;
+    o.scale.copy(s0).multiplyScalar(Math.max(0.05, 1 - k * 0.7)); }, ease.lin);
+  scene.remove(o); delete BOARD.parts[key];
+  TL.gone = (TL.gone || []).filter(k => k !== key);
+}
+function tlGoneClear() { for (const k of TL.gone || []) { const p = BOARD.parts[k]; if (p) { scene.remove(p.o); delete BOARD.parts[k]; } } TL.gone = []; }
+// деталь падает на своё место с подскоком и облачком пыли (если на её месте стоял старый вариант — сначала он улетает)
 async function tlDrop(ref) {
+  if (BOARD.parts['×' + ref]) await tlLift('×' + ref);
   const p = BOARD.parts[ref]; if (!p) return;
   const o = p.o, y0 = o.position.y, s0 = o.scale.clone(), dy = 14 / BOARD.g.scale.y;
   o.visible = true;
@@ -2424,16 +2492,27 @@ async function tlDrop(ref) {
   o.position.y = y0; o.scale.copy(s0);
   puff(p.box.getCenter(V3()).setY(p.h + 0.3), 10, 0.5, 0xc9c3d8);
 }
-// стройка: Клод бегает к новым деталям и ставит их (до 5 штук сам, остальные падают следом по очереди)
+// стройка: Клод бегает к деталям — старые (призраки '×R5') снимает, и они улетают вверх, новые ставит;
+// до 5 штук сам, остальные улетают и падают следом по очереди
 async function tlBuild(fresh, run) {
-  const C = chars.clawd; if (!fresh.length) return;
-  if (!C) { for (const r of fresh) await tlDrop(r); return; }
+  const gone = [...(TL.gone || [])].filter(k => !fresh.includes(k.slice(1)));   // сдвинутые/заменённые снимет tlDrop
+  const C = chars.clawd; if (!fresh.length && !gone.length) return;
+  if (!C) { for (const k of gone) tlLift(k); for (const r of fresh) await tlDrop(r); return; }
   const near = r => { const q = BOARD.parts[r].box.getCenter(V3()); return Math.hypot(q.x - C.st.x, q.z - C.st.z); };
-  const todo = [...fresh].sort((a, b) => near(a) - near(b)), mine = todo.slice(0, 5), rest = todo.slice(5);
+  const todo = [...gone, ...fresh].sort((a, b) => near(a) - near(b)), mine = todo.slice(0, 5), rest = todo.slice(5);
   const gap = Math.min(0.25, 8 / Math.max(1, rest.length));          // много деталей — падают чаще
-  const others = (async () => { for (const r of rest) { await wait(gap); tlDrop(r); } await wait(0.4); })();
+  const others = (async () => { for (const r of rest) { await wait(gap); (r[0] === '×' ? tlLift : tlDrop)(r); } await wait(1.2); })();
   for (const r of mine) {
+    if (!BOARD.parts[r]) continue;
     await C.act.dash(r, run);
+    if (r[0] === '×') {                                                 // снимает старую — голубым лучом, она улетает
+      if (!BOARD.parts[r]) continue;
+      const q = BOARD.parts[r].box.getCenter(V3());
+      C.st.faceHold = Math.atan2(q.x - C.st.x, q.z - C.st.z); C.st.armsUpT = 1; C.st.lookT.y = 0.8;
+      beamOn(C, r, 'edit'); await wait(0.25); await tlLift(r);
+      C.st.armsUpT = 0; C.st.lookT.y = 0; beamOff(C); C.st.faceHold = null; await wait(0.2);
+      continue;
+    }
     const q = BOARD.parts[r].box.getCenter(V3());
     C.st.faceHold = Math.atan2(q.x - C.st.x, q.z - C.st.z); C.st.armsUpT = 1; C.st.lookT.y = 0.8;
     beamOn(C, r, 'build'); await wait(0.15); await tlDrop(r);                       // ставит — зелёным лучом
@@ -2462,7 +2541,7 @@ function beaconOn(c) {
     if (B.n <= 0 && B.k < 0.03) { c.bodyG.remove(g); c.beacon = null; return; }
     rot.rotation.y = T * 7; const fl = 0.5 + 0.5 * Math.sin(T * 14);
     capM.emissiveIntensity = 0.4 + fl * 0.6; fanM.opacity = 0.25 + fl * 0.15;
-    requestAnimationFrame(step);
+    sceneRAF(step);
   };
   step(); puff(g.getWorldPosition(V3()), 5, 0.3, 0xffb020);
 }
@@ -2478,7 +2557,7 @@ function heatPart(ref, col) {
     if (!on && k < 0.02) { ms.forEach(([o, orig, m]) => { o.material = orig; m.dispose(); }); return; }
     const a = k * (0.35 + 0.25 * Math.sin(T * 9));
     ms.forEach(([o, orig, m]) => m.emissive.copy(orig.emissive).lerp(C, a));
-    requestAnimationFrame(step);
+    sceneRAF(step);
   };
   step();
   return () => { on = false; };
@@ -2501,7 +2580,7 @@ function zapsOn(c, ref, col) {
         o.position.copy(p); o.scale.setScalar(0.7 + 0.5 * Math.abs(Math.sin(t * 9 - T * 20))); });
     });
     m.opacity = 0.65 + 0.3 * Math.sin(T * 25);
-    requestAnimationFrame(step);
+    sceneRAF(step);
   };
   step();
   return () => { on = false; };
@@ -2670,22 +2749,22 @@ function tlTop() {
   }
   const {cv, g, tex} = TL.top, s = cv.width / 1280, pad = 22 * s, fs = 30 * s, y = pad;
   g.clearRect(0, 0, cv.width, cv.height); g.textBaseline = 'top';
-  g.fillStyle = 'rgba(8,10,24,.62)'; g.fillRect(0, 0, cv.width, cv.height);
-  g.font = `bold ${fs}px ui-monospace, monospace`;
+  g.font = `bold ${fs}px ui-monospace, monospace`;         // без подложки: надписи висят прямо над сценой, с тёмной обводкой
+  g.lineJoin = 'round'; g.lineWidth = 5 * s; g.strokeStyle = 'rgba(8,10,24,.85)';
+  const text = (t, x0) => { g.strokeText(t, x0, y); g.fillText(t, x0, y); };
   let x = pad;
-  const label = (t, col) => { g.fillStyle = col; g.fillText(t, x, y); x += g.measureText(t).width + 10 * s; };
+  const label = (t, col) => { g.fillStyle = col; text(t, x); x += g.measureText(t).width + 10 * s; };
   if (Q.get('stamina') !== '0') {                             // полоски жизни, как на Денди: сегменты, цвет от зелёного к красному
     tlStamina(TL.clock).forEach((v, i) => {
       label(i ? 'WEEK' : '5H', '#e8ecff');
       const N = 16, sw = 11 * s, sh = fs * 0.8, col = v > 0.5 ? '#5be37d' : v > 0.25 ? '#ffd36e' : '#ff5f6d';
       g.fillStyle = 'rgba(8,10,24,.75)'; g.fillRect(x - 4 * s, y - 3 * s, N * (sw + 3 * s) + 5 * s, sh + 6 * s);
       for (let k = 0; k < N; k++) { g.fillStyle = k < Math.round(v * N) ? col : '#2a2f4a'; g.fillRect(x + k * (sw + 3 * s), y, sw, sh); }
-      x += N * (sw + 3 * s) + 10 * s;
-      x += 8 * s; label(String(Math.round(v * 100)).padStart(3) + '%', '#b9bfdc'); x += 18 * s;
+      x += N * (sw + 3 * s) + 36 * s;
     });
   }
   g.textAlign = 'right'; g.fillStyle = TL.ff ? '#ffd36e' : '#eef0fa';
-  g.fillText((TL.ff ? '>> ' : '') + tlStamp(new Date(TL.clock)), cv.width - pad, y);
+  text((TL.ff ? '>> ' : '') + tlStamp(new Date(TL.clock)), cv.width - pad);
   g.textAlign = 'left';
   tex.needsUpdate = true;
 }
@@ -2732,10 +2811,10 @@ async function playTimeline() {
     const changed = e.board && e.board !== TL.board && TL.glb[e.board];
     if (changed) {
       const fresh = await tlSwap(e.board);
-      if (fresh.length && chars.clawd) {                // стройка до реакции на событие (обычно коммит)
+      if ((fresh.length || TL.gone.length) && chars.clawd) {   // стройка до реакции на событие (обычно коммит)
         TL.busy.add(chars.clawd); await tlHalt(chars.clawd);
         tlCaption(e); await tlBuild(fresh, run); TL.busy.delete(chars.clawd);
-      } else for (const r of fresh) tlDrop(r);
+      } else { for (const k of [...TL.gone]) tlLift(k); for (const r of fresh) tlDrop(r); }
     }
     tlCaption(e);
     const dur = (TL_KIND[e.kind] || [0, 0, 1.2])[2] * k * (changed ? 1.5 : 1);
@@ -2754,8 +2833,8 @@ async function playTimeline() {
         B.st.lookT.x = 0; B.st.lookT.y = 0.2;
         const ans = (e.text || '').trim().toLowerCase();
         const no = /^(нет|не надо|не нужно|стоп|подожди|no\b)/.test(ans), yes = /^(да|давай|делай|ок|хорошо|yes|запусти|чини)/.test(ans);
-        if (e.asked && (yes || no)) { await B.act.say(no ? '!?' : '!', 0.3); await B.act.decide(no ? 'no' : 'yes', 0.5); }
-        else { await B.act.say(e.asked ? '!' : '!!', 0.3); await B.act.idea(0.3); }
+        if (e.asked && (yes || no)) { await B.act.say(brainLine(no ? 'no' : 'yes'), 0.3); await B.act.decide(no ? 'no' : 'yes', 0.5); }
+        else { await B.act.say(brainLine('request'), 0.3); await B.act.idea(0.3); }
         await B.act.point('clawd'); B.st.leanT = 0; B.st.lookT.y = 0;
         // получил идею — бежит её делать: к детали из текста (или любой) и работает там
         const r = tlPart(e);
@@ -2859,7 +2938,7 @@ function makeChair() {
     }
     const step = () => { const k = Math.random(); fire.forEach((f, i) => { f.scale.set(1, 0.8 + 0.4 * Math.random(), 1); });
       flame.opacity = 0.7 + 0.25 * k; glowM.opacity = 0.5 + 0.4 * Math.abs(Math.sin(T * 9));
-      engines.forEach((e, i) => { e.position.y = 1.5 + Math.sin(T * 3 + i * 1.7) * 0.35; }); requestAnimationFrame(step); }; step();
+      engines.forEach((e, i) => { e.position.y = 1.5 + Math.sin(T * 3 + i * 1.7) * 0.35; }); sceneRAF(step); }; step();
     g.userData.mxKeep = 1;
   }
   if (MATRIX) {                       // «матрица»: красная кожа со стёжкой ромбиками и пуговицами, как кресло Морфеуса
@@ -3012,7 +3091,7 @@ function beamOn(c, ref, mode) {
     mC.opacity = 0.3 * B.k; mS.opacity = (0.32 + Math.sin(T * 4) * 0.06) * B.k; mR.opacity = 0.9 * B.k;
     if (!c.st.fly && !(c.rider && T < (c.rider.settle || 0))) c.st.faceHold = Math.atan2(B.tgt.x - c.st.x, B.tgt.z - c.st.z);   // и сам смотрит туда (не в прыжке к креслу)
     c.st.lookT.y = -0.7;
-    requestAnimationFrame(step);
+    sceneRAF(step);
   };
   step();
 }
@@ -3041,7 +3120,7 @@ async function tlGemini(B) {
   for (let i = 0; i < 3; i++) puff(at.clone().add(V3(0, -2 + i * 2, 0)), 8, 0.4, 0xffe9a0);
   const G = makeGemLetter(); G.userData.mxKeep = 1; G.position.copy(at); G.scale.setScalar(0.01); scene.add(G);
   let live = true; const bob = () => { if (!live) return; G.position.y = at.y + Math.sin(T * 2) * 0.4;
-    G.rotation.y = Math.atan2(cam.position.x - G.position.x, cam.position.z - G.position.z) + Math.sin(T * 1.3) * 0.25; requestAnimationFrame(bob); }; bob();
+    G.rotation.y = Math.atan2(cam.position.x - G.position.x, cam.position.z - G.position.z) + Math.sin(T * 1.3) * 0.25; sceneRAF(bob); }; bob();
   const GS = 1.6; await tween(0.5, k => G.scale.setScalar(Math.max(0.01, ease.back(k) * GS)), ease.lin);
   B.st.armsUpT = 0;
   await tween(0.5, k => colM.opacity = 0.45 * (1 - k * 0.6), ease.lin);
@@ -3141,7 +3220,7 @@ function stationTips(c) {
     for (const zz of [-1.1, 1.1]) { const t = box(0.34, 0.34, 0.34, core); t.position.set(sx * 0.95, -LH + 0.22, zz); g.add(t);
       const h = box(0.8, 0.8, 0.8, halo); h.position.copy(t.position); g.add(h); hs.push(h); }
     g.traverse(o => { o.userData.mx = 1; }); });
-  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 2.2); halo.opacity = 0.3 + 0.25 * k; requestAnimationFrame(step); }; step();
+  const step = () => { const k = 0.5 + 0.5 * Math.sin(T * 2.2); halo.opacity = 0.3 + 0.25 * k; sceneRAF(step); }; step();
 }
 async function rainbowSend(a, b) {
   const COLS = STYLE === 'station' ? [0xff2020, 0xffe14d, 0x2bff4a, 0x22d8ff, 0x2a6bff, 0xc040ff]   // станция: цвета световых мечей
@@ -3164,7 +3243,7 @@ async function rainbowSend(a, b) {
         bx.position.addVectors(q, qn).multiplyScalar(0.5).addScaledVector(up2, (2.5 - j) * W);
         bx.scale.z = L + 0.05; bx.quaternion.setFromUnitVectors(Z, dir); });
     }
-    requestAnimationFrame(step); };
+    sceneRAF(step); };
   step();
   // один отрезанный кусок струи (40% пути) вылетает из Мозга, летит и целиком «приземляется» в Клода
   a.st.armsUpT = 1; a.st.sqV += 4;
@@ -3190,7 +3269,7 @@ async function linkSend(a, b, n = 3) {
     line.position.copy(pa).lerp(pb, k / 2);
     mL.opacity = 0.85 * Math.min(1, k * 2);
     pulses.forEach(q => { q.m.position.copy(pa).lerp(pb, q.t); q.m.quaternion.copy(line.quaternion); });
-    requestAnimationFrame(step); };
+    sceneRAF(step); };
   step();
   await tween(0.3, q => { k = q; }, ease.out);                                  // кабель протянулся
   const go = [];
@@ -3302,7 +3381,7 @@ async function idleSipGiant(c, chair) {
       b.position.addVectors(q, qn).multiplyScalar(0.5); b.scale.z = q.distanceTo(qn) + 0.12;
       b.quaternion.setFromUnitVectors(Z, qn.clone().sub(q).normalize());
       b.visible = i < shown; b.material = flow >= 0 && i <= flow ? mJ : (i % 2 ? mB : mA); });
-    requestAnimationFrame(follow); };
+    sceneRAF(follow); };
   try {
     c.st.handT = 1; c.st.faceHold = null;
     await tween(0.45, k => g.scale.setScalar(Math.max(0.01, ease.back(k) * S)), ease.lin);      // поставил на подлокотник — бум
@@ -3374,7 +3453,7 @@ async function idleNap(c, until = () => false) {   // достаёт плед, �
     tween(0.45, k => clk.scale.setScalar(Math.max(0.01, ease.back(k) * CS)), ease.lin); puff(clk.getWorldPosition(V3()), 6, 0.5);
     const tick = () => { if (!ticking) return; const u = clk.userData, d = new Date(TL.clock || Date.now());     // показывает время истории; при перемотке бежит
       const m = d.getMinutes() + d.getSeconds() / 60, h = d.getHours() % 12 + m / 60;
-      u.minH.rotation.z = -m / 60 * Math.PI * 2; u.hourH.rotation.z = -h / 12 * Math.PI * 2; requestAnimationFrame(tick); }; tick(); }
+      u.minH.rotation.z = -m / 60 * Math.PI * 2; u.hourH.rotation.z = -h / 12 * Math.PI * 2; sceneRAF(tick); }; tick(); }
   try {
     g.scale.y = 0.01; c.bodyG.add(g);
     await tween(0.6, k => { g.scale.y = Math.max(0.01, ease.out(k)); }, ease.lin);
@@ -3401,7 +3480,7 @@ async function idleFish(c, r) {                 // осьминожек рыба
   const follow = () => { if (!live) return; rod.localToWorld(tip.set(0, 0, 7));
     const L = Math.max(0.1, len); line.scale.y = L; line.position.set(tip.x, tip.y - L / 2, tip.z);
     bob.position.set(tip.x, tip.y - L - dip, tip.z); if (catchG) catchG.position.set(tip.x, tip.y - L - 0.9, tip.z);
-    requestAnimationFrame(follow); };
+    sceneRAF(follow); };
   try {
     await tween(0.3, k => rod.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin); follow();
     await tween(0.7, k => { len = 0.1 + k * 9; }, ease.out);                                    // заброс
@@ -3497,7 +3576,7 @@ async function skyLife(r) {
     // Мозг передаёт идею Клоду прямо с неба
     if (c.kind === 'brain' && Math.random() < 0.3 && chars.clawd && !TL.busy.has(chars.clawd) && !chars.clawd.roaming && !busy()) {
       const C = chars.clawd; C.roaming = true; r.hold++;
-      try { await c.act.say(Math.random() < 0.5 ? '!' : '!?', 0.2); await c.act.point('clawd', 2);
+      try { await c.act.say(brainLine('idle'), 0.2); await c.act.point('clawd', 2);
         if (!TL.busy.has(C)) { C.wake(); await C.act.say('!', 0.2);
           // идею получил — берётся за дело: с облачка на плату, к детали, которую Мозг подсвечивает
           const R = refs(), ref = R[Math.floor(Math.random() * R.length)];
@@ -3688,7 +3767,7 @@ function tlRoam() {
           C.roaming = true;
           try {
             await tlCome(c, C); if (!free(c) || !free(C)) continue;
-            await c.act.say(Math.random() < 0.5 ? '!' : '!?', 0.2);
+            await c.act.say(brainLine('idle'), 0.2);
             await c.act.point('clawd', 2);
             if (free(C)) await C.act.say(Math.random() < 0.6 ? '!' : '?', 0.2);
             if (free(C)) await C.act.hop(1, 1.2);
@@ -3772,7 +3851,7 @@ async function render(script, opt = {}) {
 }
 
 // ---------- консоль: clawd.play([...]), clawd.term.jump(), clawd.chars
-window.clawd = {idle: {DAY: () => DAY, rainbowSend, tlGemini, linkSend, tlBeamWork, idleSip, idleEat, idleNap, idleFish, idleJuggle, idleTech, beamOn, beamOff, SKY: () => SKY}, play, record, render, rec, chars, wait, add: addChar, board: BOARD, findPath, timeline: TL, setBoard: tlSwap,
+window.clawd = {idle: {DAY: () => DAY, rainbowSend, tlGemini, linkSend, tlBeamWork, idleSip, idleEat, idleNap, idleFish, idleJuggle, idleTech, beamOn, beamOff, SKY: () => SKY}, play, record, render, rec, chars, wait, add: addChar, board: BOARD, findPath, timeline: TL, setBoard: tlSwap, build: tlBuild,
   get state() { return clawdC.st; }, get active() { return active; },
   setBg: k => { bg = Math.max(0, BGS.indexOf(k)); applyBg(); }, follow: on => { camFollow = on; }};
 Object.keys(clawdC.act).forEach(k => { window.clawd[k] = clawdC.act[k]; });
