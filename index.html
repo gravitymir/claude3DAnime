@@ -830,6 +830,17 @@ const mxStd = (orig, col, key, metal, rough, em = 0) => mxMat(orig, key, () => n
 const mxGlass = (orig, col, key, op) => mxMat(orig, key, () => new THREE.MeshLambertMaterial({color: col, emissive: col, emissiveIntensity: 0.15,
   transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide}));
 const mxLight = m => mxLum(m) > 0.55;
+// Клод в гальванике: у каждой грани кубика свой металл — порядок граней BoxGeometry: +x, −x, верх, низ, перед, зад
+function galvFaces(orig) {
+  return mxMat(orig, 'g-faces', () => [
+    [0x2fc4b8, 0.6, 0.25],   // справа — бирюза
+    [0xcfd4da, 1, 0.2],      // слева — серебро (никель дорожек)
+    [0x2a5bd7, 0.5, 0.15],   // сверху — сапфир
+    [0xa8643a, 0.95, 0.35],  // снизу — бронза
+    [0xe6b84a, 1, 0.22],     // спереди — золото (площадки)
+    [0xf2d24a, 0.9, 0.3],    // сзади — жёлтая латунь
+  ].map(([c, mt, r]) => new THREE.MeshStandardMaterial({color: c, metalness: mt, roughness: r})));
+}
 // облик героев и предметов по стилю: rule(c, o, m) → [материал, цвет рёбер]; brainGlow — цвет щели между полушариями
 const HERO_LOOKS = {
   // матрица: осьминожек чёрный с красными глазами, Мозг светится зелёным, Клод тёмный с ярко-зелёными рёбрами
@@ -857,11 +868,20 @@ const HERO_LOOKS = {
   },
   // гальваника: всё в металлических покрытиях — Клод медный, Мозг в розовом золоте, осьминожек хромовый,
   // предметы — оцинкованная сталь; глаза остаются тёмными, рёбер нет (металл отражает «комнату»)
+  // осьминожек: хромовый, глаза золотые, щупальца латунные; Клод — каждая грань своего металла или камня, цвета с платы;
+  // сейф — золотой с бронзовой крутилкой и ручкой
   galv: {
-    octo: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxStd(m, mxLight(m) ? 0xe8ecf2 : 0x8e949c, 'g-o' + mxLight(m), 0.95, 0.18), null],
+    octo: (c, o, m) => mxInEyes(c, o) ? [mxStd(m, mxLight(m) ? 0xffd86a : 0xb8862a, 'g-oe' + mxLight(m), 1, 0.15, mxLight(m) ? 0x3a2a00 : 0), null]
+      : mxInLegs(c, o) ? [mxStd(m, 0xd8b048, 'g-ol', 0.95, 0.3), null]
+      : [mxStd(m, mxLight(m) ? 0xe8ecf2 : 0x8e949c, 'g-o' + mxLight(m), 0.95, 0.18), null],
     brain: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxStd(m, mxLum(m) > 0.45 ? 0xe0a58a : 0xc0806a, 'g-b' + (mxLum(m) > 0.45), 0.9, 0.3), null],
-    clawd: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxStd(m, 0xd07a4a, 'g-c', 0.92, 0.28), null],
-    prop: (o, m) => [mxStd(m, mxLight(m) ? 0xc4cad2 : 0x9aa1aa, 'g-p' + mxLight(m), 0.85, 0.35), null],
+    clawd: (c, o, m) => mxInEyes(c, o) ? [null, null] : [o.geometry && o.geometry.type === 'BoxGeometry' ? galvFaces(m) : mxStd(m, 0xd07a4a, 'g-c', 0.92, 0.28), null],
+    prop: (o, m) => {
+      const under = g => { let p = o; while (p) { if (p === g) return true; p = p.parent; } return false; };
+      if (typeof safe !== 'undefined' && (under(safe.dial) || under(safe.handle))) return [mxStd(m, 0xb0703a, 'g-bronze', 0.95, 0.3), null];
+      if (typeof safe !== 'undefined' && under(safe.root)) return [mxStd(m, mxLum(m) < 0.12 ? 0x8a6418 : 0xe6b84a, 'g-gold' + (mxLum(m) < 0.12), 1, mxLum(m) < 0.12 ? 0.5 : 0.22), null];
+      return [mxStd(m, mxLight(m) ? 0xc4cad2 : 0x9aa1aa, 'g-p' + mxLight(m), 0.85, 0.35), null];
+    },
   },
   // рентген: от Мозга остаются одни глаза; осьминожек — мультяшное привидение под белой простынёй с чёрными дырками-глазами;
   // Клод — прозрачный, внутри виден скелет из косточек; предметы — полупрозрачное серое стекло со светлыми рёбрами
@@ -1616,7 +1636,7 @@ function updateProps(dt) {
   updateTweens(dt);
   skyStep(dt);
   perchStep(dt);
-  try { dayStep(dt); } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
+  try { dayStep(dt); } catch (e) { if (!(e instanceof ReferenceError)) throw e; try { lookLights(1); } catch (e2) {} }
   if (HERO && Q.get('heroes') !== '0') mxSweep(dt);
   styleSky();
   camViewStep(dt);   // TL объявлен ниже
@@ -2579,10 +2599,15 @@ const DAY = (() => {
   if (MATRIX) return {sunG, rays, moonG, stars, night: raw(0x000000), dusk: raw(0x010603), day: raw(0x020a05), c: new THREE.Color()};
   return {sunG, rays, moonG, stars, night: raw(0x070a16), dusk: raw(0x3a2140), day: raw(0x2a4a78), c: new THREE.Color()};
 })();
+function lookLights(dayK) {                                               // как v3look в kroute live (r160: делим на π)
+  if (!LOOK || Q.get('sky') === '0') return;
+  const k = (0.75 + 0.25 * dayK) / Math.PI; hemi.color.setHex(LOOK.hemi[0]); hemi.groundColor.setHex(0x444444); hemi.intensity = LOOK.hemi[1] * k;
+  sun.color.setHex(LOOK.d1[0]); sun.intensity = LOOK.d1[1] * k; if (sun2) sun2.intensity = LOOK.d2 / Math.PI;
+}
 function dayStep(dt) {
   const on = DAYNIGHT && TL.clock && BOARD.grid && BGS[bg] !== 'green';
   [DAY.sunG, DAY.moonG, DAY.stars].forEach(o => o.visible = !!on);
-  if (!on) return;
+  if (!on) { lookLights(1); return; }                                      // свет стиля — и до старта ленты, и без смены суток
   if (!TL.roaming && !TL.ff && TL.ended) TL.clock += dt * 600e3 / 6;      // лента кончилась — сутки идут дальше: час за 6 с
   const d = new Date(TL.clock), h = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
   const th = (h - 6) / 24 * Math.PI * 2, el = Math.sin(th);                 // 6:00 — восход, 12:00 — зенит, 18:00 — закат
@@ -2606,9 +2631,8 @@ function dayStep(dt) {
   scene.background = DAY.c;
   DAY.stars.material.opacity = Math.max(0, Math.min(0.85, -el * 2));
   hemi.intensity = 0.55 + 0.25 * dayK; sun.intensity = 0.3 + 0.35 * dayK;
-  if (LOOK && Q.get('sky') !== '0') { const k = (0.75 + 0.25 * dayK) / Math.PI; hemi.color.setHex(LOOK.hemi[0]); hemi.groundColor.setHex(0x444444); hemi.intensity = LOOK.hemi[1] * k;
-    sun.color.setHex(LOOK.d1[0]); sun.intensity = LOOK.d1[1] * k; if (sun2) sun2.intensity = LOOK.d2 / Math.PI; }   // как v3look в kroute live
-  sun.color.setRGB(1, 0.85 + 0.15 * dayK, 0.7 + 0.3 * dayK);
+  lookLights(dayK);
+  if (!LOOK || Q.get('sky') === '0') sun.color.setRGB(1, 0.85 + 0.15 * dayK, 0.7 + 0.3 * dayK);   // в стилях kroute цвет солнца — из стиля
   if (T - (TL.topDraw || 0) > (TL.ff ? 0.06 : 0.5)) { TL.topDraw = T; tlTop(); }
 }
 // 08:34 SUN 06.12.2026 — 24 часа, день недели, число.месяц.год
@@ -2791,7 +2815,18 @@ function makeChair() {
   const add = (w, h, d, x, y, z, mm) => { const b = box(w, h, d, mm); b.position.set(x, y, z); g.add(b); return b; };
   add(15, 1.6, 11, 0, 0, 0, m); add(11, 1, 8, 0, -1.1, 0, m2); add(6, 1.2, 5, -4, -1.6, 1, m2);       // сиденье, низ
   add(15, 7, 2.6, 0, 3.8, -5.2, m); add(11, 1.6, 2.2, 0, 7.6, -5.2, m);                              // спинка
-  add(2.6, 2.2, 9.5, -8.4, 1.8, 0, m); add(2.6, 2.2, 9.5, 8.4, 1.8, 0, m);                           // подлокотники
+  const arms = [add(2.6, 2.2, 9.5, -8.4, 1.8, 0, m), add(2.6, 2.2, 9.5, 8.4, 1.8, 0, m)];             // подлокотники
+  if ((Q.get('style') || 'galv').toLowerCase() === 'galv' && !MATRIX) {   // гальваника: полированная сталь, три золотые полосы
+    // по спинке и одна бронзовая поперёк; подлокотники — светящиеся полупрозрачные, как линзы светодиодов
+    const st = new THREE.MeshStandardMaterial({color: 0xc4cad2, metalness: 0.9, roughness: 0.25}), st2 = new THREE.MeshStandardMaterial({color: 0x8e959e, metalness: 0.9, roughness: 0.35});
+    const gold = new THREE.MeshStandardMaterial({color: 0xe6b84a, metalness: 1, roughness: 0.2}), bronze = new THREE.MeshStandardMaterial({color: 0xb0703a, metalness: 0.95, roughness: 0.3});
+    g.children.forEach(b => { if (b.material === m) b.material = st; else if (b.material === m2) b.material = st2; });
+    for (const x of [-4, 0, 4]) { add(1.1, 8.4, 0.2, x, 4.2, -3.86, gold); add(1.1, 0.2, 10.6, x, 0.82, 0.3, gold); }   // по спинке и дальше по сиденью
+    add(15.2, 1.1, 0.3, 0, 4.6, -3.8, bronze);                                                         // бронзовая поперёк
+    const lens = new THREE.MeshStandardMaterial({color: 0xfff0b0, emissive: 0xffc850, emissiveIntensity: 1.1, transparent: true, opacity: 0.6, roughness: 0.1, depthWrite: false});
+    arms.forEach(b => { b.material = lens; const core = box(1.0, 0.7, 8.2, new THREE.MeshBasicMaterial({color: 0xfff4d0})); core.position.copy(b.position); g.add(core); });
+    g.userData.mxKeep = 1;
+  }
   if (MATRIX) {                       // «матрица»: красная кожа со стёжкой ромбиками и пуговицами, как кресло Морфеуса
     m.color.setHex(0x9a1414); m.emissive.setHex(0x2a0000); m.emissiveIntensity = 1; m2.color.setHex(0x5e0a0a);
     const seam = new THREE.MeshLambertMaterial({color: 0x5a0808}), btn = new THREE.MeshLambertMaterial({color: 0x2a0303});
