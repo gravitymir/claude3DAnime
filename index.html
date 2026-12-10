@@ -2830,6 +2830,38 @@ function makeChair() {
     arms.forEach(b => { b.material = lens; const core = box(1.0, 0.7, 8.2, new THREE.MeshBasicMaterial({color: 0xfff4d0})); core.position.copy(b.position); g.add(core); });
     g.userData.mxKeep = 1;
   }
+  if ((Q.get('style') || '').toLowerCase() === 'station' && Q.get('pod') !== '0') {
+    // станция: гоночная кабина в упряжке — впереди две реактивные турбины на тросах, между ними пульсирует энергосцепка
+    const hull = new THREE.MeshStandardMaterial({color: 0x9aa0a8, metalness: 0.7, roughness: 0.45}), hull2 = new THREE.MeshStandardMaterial({color: 0x5c6168, metalness: 0.7, roughness: 0.5});
+    const stripe = new THREE.MeshLambertMaterial({color: 0xd8462e}), dark = new THREE.MeshLambertMaterial({color: 0x1d2024});
+    g.children.forEach(b => { if (b.material === m) b.material = hull; else if (b.material === m2) b.material = hull2; });
+    add(15.2, 0.5, 2.8, 0, 7.0, -5.2, stripe); add(2.7, 0.5, 9.6, -8.4, 2.95, 0, stripe); add(2.7, 0.5, 9.6, 8.4, 2.95, 0, stripe);   // красные полосы
+    add(9, 2.4, 3, 0, 0.6, 7, hull2);                                                                 // нос кабины
+    const fire = [], glowM = new THREE.MeshBasicMaterial({color: 0x7fd0ff, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending});
+    const flame = new THREE.MeshBasicMaterial({color: 0xffa040, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending});
+    const tube = (r, L, mm) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 14), mm); c.rotation.x = Math.PI / 2; return c; };
+    const engines = [-6.5, 6.5].map(x => {
+      const e = new THREE.Group(); e.position.set(x, 1.5, 24); g.add(e);
+      e.add(tube(2.1, 10, hull));                                                                     // корпус турбины
+      const inlet = tube(2.5, 1.2, hull2); inlet.position.z = 5.4; e.add(inlet);                      // воздухозаборник
+      const hole = tube(1.7, 0.3, dark); hole.position.z = 6.05; e.add(hole);
+      for (const z of [-2, 1.5]) { const r = tube(2.25, 0.5, stripe); r.position.z = z; e.add(r); }
+      const nz = tube(1.5, 1.4, hull2); nz.position.z = -5.5; e.add(nz);                              // сопло
+      const f = new THREE.Mesh(new THREE.ConeGeometry(1.3, 5, 12), flame); f.rotation.x = -Math.PI / 2; f.position.z = -8.6; e.add(f); fire.push(f);
+      for (const s of [-1, 1]) { const fin = box(0.3, 3, 3, hull2); fin.position.set(s * 2.2, 0, -3); e.add(fin); }
+      return e;
+    });
+    const bind = box(11, 0.35, 0.35, glowM); bind.position.set(0, 1.5, 26); g.add(bind);             // энергосцепка между турбинами
+    const cable = new THREE.LineBasicMaterial({color: 0xb8bec6});                                     // тросы упряжки
+    for (const e of engines) for (const dy of [-0.8, 0.8]) {
+      const geo = new THREE.BufferGeometry().setFromPoints([V3(Math.sign(e.position.x) * 3.5, 0.6 + dy, 7.5), V3(e.position.x, 1.5 + dy, 19)]);
+      g.add(new THREE.LineSegments(geo, cable));
+    }
+    const step = () => { const k = Math.random(); fire.forEach((f, i) => { f.scale.set(1, 0.8 + 0.4 * Math.random(), 1); });
+      flame.opacity = 0.7 + 0.25 * k; glowM.opacity = 0.5 + 0.4 * Math.abs(Math.sin(T * 9));
+      engines.forEach((e, i) => { e.position.y = 1.5 + Math.sin(T * 3 + i * 1.7) * 0.35; }); requestAnimationFrame(step); }; step();
+    g.userData.mxKeep = 1;
+  }
   if (MATRIX) {                       // «матрица»: красная кожа со стёжкой ромбиками и пуговицами, как кресло Морфеуса
     m.color.setHex(0x9a1414); m.emissive.setHex(0x2a0000); m.emissiveIntensity = 1; m2.color.setHex(0x5e0a0a);
     const seam = new THREE.MeshLambertMaterial({color: 0x5a0808}), btn = new THREE.MeshLambertMaterial({color: 0x2a0303});
@@ -3042,7 +3074,7 @@ async function tlGemini(B) {
   }, ease.lin); puff(at, 10, 0.4, 0xffe9a0); scene.remove(G); scene.remove(col); cg.dispose(); colM.dispose();
 }
 // ---------- «Звёздные войны» (стиль станция): световые мечи
-const SABER = {clawd: 0x2bff4a, brain: 0xff2020, octo: 0x2bff4a};
+const SABER = {clawd: 0xffe14d, brain: 0xff2020, octo: 0x2bff4a};   // Клод — жёлтый, Мозг — красный, осьминожек — зелёный
 function makeSaber(col, len = 10) {
   const g = new THREE.Group();
   const metal = new THREE.MeshLambertMaterial({color: 0xb8bec6}), dark = new THREE.MeshLambertMaterial({color: 0x23262b});
@@ -3069,7 +3101,7 @@ async function saberOff(c) {
   await tween(0.25, k => { s.userData.blade.scale.y = Math.max(0.001, 1 - k); }, ease.in);
   if (s.parent) s.parent.remove(s);
 }
-// Мозг спускается к Клоду на кресле, оба достают мечи — Клод зелёный, Мозг красный — и играючи фехтуют, Клод подпрыгивает;
+// Мозг спускается к Клоду на кресле, оба достают мечи — Клод жёлтый, Мозг красный — и играючи фехтуют, Клод подпрыгивает;
 // осьминожек машет своим зелёным мечом, как болельщик; в конце мечи гаснут — идея передана
 async function saberDuel(B, C) {
   const r = B.rider, O = chars.octo;
