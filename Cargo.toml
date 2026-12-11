@@ -1,0 +1,12 @@
+[package]
+name = "clawd"
+version = "0.1.0"
+edition = "2021"
+description = "claude3DAnime: сервер мультика, покадровый рендер, сборка таймлайна, строка состояния"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+
+[profile.release]
+opt-level = 3

@@ -1,12 +1,12 @@
 # Лента разработки платы
 
-`build_timeline.py` сводит в один JSON всё, что известно о том, как делалась плата:
+`clawd timeline` (`src/timeline.rs`) сводит в один JSON всё, что известно о том, как делалась плата:
 историю git и журналы сеансов Claude Code. Из ленты пишутся сценарии мультика: кто что попросил,
 кто разводил, где сломалось, кто починил, когда коммит и пуш, какая плата была в этот момент.
 
 ```powershell
-python timeline/build_timeline.py --repo C:\Users\gravi\Documents\rust\drain_watcher
-python timeline/build_timeline.py --repo C:\Users\gravi\Documents\rust\drain_watcher --glb
+cargo run --release -- timeline --repo C:\Users\gravi\Documents\rust\drain_watcher
+cargo run --release -- timeline --repo C:\Users\gravi\Documents\rust\drain_watcher --glb
 ```
 
 Результат — `timeline/out/drain_watcher.json`. С `--glb` ещё и плата в 3D на каждую версию,
@@ -24,7 +24,7 @@ python timeline/build_timeline.py --repo C:\Users\gravi\Documents\rust\drain_wat
 ## Смотреть в index.html
 
 ```powershell
-python serve.py 9023
+cargo run --release -- serve 9023
 ```
 
 - http://127.0.0.1:9023/index.html?timeline=timeline/out/drain_watcher.json&tlonly=board — только смены платы:
@@ -40,7 +40,7 @@ python serve.py 9023
 Что происходит на сцене:
 - плата меняется, когда у события другая версия (`board`); следующая версия грузится заранее;
 - внизу кадра — подпись: что за событие, когда, какой сеанс, какая плата, текст. Она рисуется на холсте, поэтому
-  попадает и в запись (`R`, `&rec=1`, `render.py`);
+  попадает и в запись (`R`, `&rec=1`, `clawd render`);
 - реакции: запрос — Клод прыгает и смотрит вверх (с `?brain=1` — Мозг зажигает идею и передаёт её Клоду),
   проблема — Клод бежит к детали и щурится на неё, правка — бежит к детали и подпрыгивает, починка — радуется на месте.
   Деталь берётся из текста события (`U4`, `C12`…), если она есть на плате, иначе — любая другая. Далеко (больше 30) —
@@ -123,7 +123,7 @@ python serve.py 9023
 1080p — около часа.
 
 ```powershell
-python render.py - drain_watcher_galv_10min --fps 60 --w 1920 --h 1080 --dur 600 --gpu --timeout 14400 --q timeline=timeline/out/drain_watcher.json --q octo=1 --q brain=1 --q style=galv --q tlfrom=2026-11-14T19 --q tlempty=0
+cargo run --release -- render - drain_watcher_galv_10min --fps 60 --w 1920 --h 1080 --dur 600 --gpu --timeout 14400 --q timeline=timeline/out/drain_watcher.json --q octo=1 --q brain=1 --q style=galv --q tlfrom=2026-11-14T19 --q tlempty=0
 ```
 
 - `-` вместо сценария — играет лента из `--q timeline=…`; `--q` — любой параметр страницы (стиль, `tlfrom`, `camfar`…);
@@ -206,7 +206,7 @@ python render.py - drain_watcher_galv_10min --fps 60 --w 1920 --h 1080 --dur 600
 Гальваника лежит в `out/boards/`, остальные стили — в `out/boards-<стиль>/`:
 
 ```
-python timeline/build_timeline.py --repo C:\Users\gravi\Documents\rust\drain_watcher --glb --style matrix --out timeline/out/drain_watcher-matrix.json
+cargo run --release -- timeline --repo C:\Users\gravi\Documents\rust\drain_watcher --glb --style matrix --out timeline/out/drain_watcher-matrix.json
 ```
 
 В index.html стиль выбирается кнопкой «🎨 Стиль ▾» внизу справа или параметром `&style=kicad|cyber|galv|xray|station|matrix`
@@ -242,11 +242,11 @@ r128 не читает KHR_materials_emissive_strength, поэтому при з
 
 ## Настоящие лимиты 5H / WEEK
 
-Строка состояния Claude Code (`~/.claude/settings.json` → `statusLine`, скрипт `~/.claude/usage_statusline.py`,
+Строка состояния Claude Code (`~/.claude/settings.json` → `statusLine`, команда `clawd statusline`,
 раз в минуту) получает от Claude Code `rate_limits` — израсходованные проценты за 5 часов и неделю и время сброса —
 и дописывает замер в `~/.claude/usage-log.jsonl` (только когда цифры поменялись или раз в 10 минут). Пишет, пока открыта
 любая сессия Claude Code; данные есть только на подписке Pro/Max/Ultra.
 
-`build_timeline.py` кладёт замеры в пределах истории в `usage` таймлайна (`--usage` — другой журнал). Мультик берёт
+`clawd timeline` кладёт замеры в пределах истории в `usage` таймлайна (`--usage` — другой журнал). Мультик берёт
 последний замер не позже текущего момента; если окно с тех пор сбросилось — полоска полная. До первого замера —
 прикидка по активности; неделя в прикидке сбрасывается в среду в 6:00 (`&weekreset=3@6`). `&realstamina=0` — только прикидка.

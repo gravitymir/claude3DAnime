@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "anime",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["serve.py", "9023"],
+      "runtimeExecutable": "cargo",
+      "runtimeArgs": ["run", "--release", "--", "serve", "9023"],
       "port": 9023
     }
   ]

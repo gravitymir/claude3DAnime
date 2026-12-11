@@ -2362,7 +2362,7 @@ async function tlLoad() {
   const url = new URL(TL_URL, location.href);
   const d = TL.data = await (await fetch(url, {cache: 'no-cache'})).json();   // лента пересобирается — не из кэша
   const base = new URL('../', url);                                 // пути .glb в ленте — от папки timeline/
-  // &style=matrix (cyber, xray…) — те же версии платы из папки boards-<стиль>/ (build_timeline.py --glb --style matrix)
+  // &style=matrix (cyber, xray…) — те же версии платы из папки boards-<стиль>/ (clawd timeline --glb --style matrix)
   const sty = Q.get('style'), restyle = g => sty && sty !== 'galv' ? g.replace(/(^|\/)boards(-[a-z]+)?\//, '$1boards-' + sty + '/') : g;
   for (const c of d.commits) if (c.glb) TL.glb[c.short] = new URL(restyle(c.glb), base).href;
   TL.ev = tlSelect(d);
@@ -3862,7 +3862,7 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// render(script, {name, fps}) — покадровый рендер: кадры уходят на serve.py, ffmpeg собирает recordings/<name>.mp4
+// render(script, {name, fps}) — покадровый рендер: кадры уходят на сервер (clawd serve), ffmpeg собирает recordings/<name>.mp4
 async function render(script, opt = {}) {
   const name = String(opt.name || 'clawd').replace(/[^\w.-]/g, '_'), fps = opt.fps || 60;
   offline = true;

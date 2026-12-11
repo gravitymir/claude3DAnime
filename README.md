@@ -12,19 +12,18 @@
 | Файл | Что это |
 |---|---|
 | `index.html` | сцена, модели, физика прыжков, действия, сценарии, запись |
-| `serve.py` | локальный сервер: отдаёт страницу и принимает кадры, ffmpeg собирает mp4 |
-| `render.py` | снимает сценарий в mp4 через headless Chrome (обычный Chrome не трогает) |
+| `src/` | программа `clawd` на Rust: `serve` — локальный сервер (страница, кадры, ffmpeg собирает mp4); `render` — снимает сценарий в mp4 через headless Chrome (обычный Chrome не трогает); `timeline` — лента для мультика; `statusline` — строка состояния Claude Code с лимитами |
 | `scripts/*.json` | сценарии: `demo`, `hops`, `glasses`, `trio`, `pass` (пас + сейф + коммит) |
 | `recordings/` | готовые ролики |
 | `model/` | Клод для 3D-печати: `clawd_mascot.3mf` / `.zcad` (ZeroCAD), превью `.jpg` |
 | `old/` | прошлые версии страницы |
 
-Нужны Python 3, Chrome (или Edge) и ffmpeg (`C:\Users\gravi\ffmpeg\bin` подхватывается сам).
+Нужны Rust (cargo), Chrome (или Edge) и ffmpeg (`C:\Users\gravi\ffmpeg\bin` подхватывается сам).
 
 ## Поиграть руками
 
 ```powershell
-python serve.py 9023
+cargo run --release -- serve 9023
 ```
 
 Открыть http://127.0.0.1:9023/index.html?octo=1
@@ -105,7 +104,7 @@ python serve.py 9023
 ## Снять ролик
 
 ```powershell
-python render.py scripts/pass.json clawd_pass --octo --commit HEAD --repo C:\Users\gravi\Documents\rust\zerocad
+cargo run --release -- render scripts/pass.json clawd_pass --octo --commit HEAD --repo C:\Users\gravi\Documents\rust\zerocad
 ```
 
 Ролик появится в `recordings/clawd_pass.mp4` (60 fps, H.264). Около минуты на 15 секунд ролика.
