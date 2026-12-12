@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Город у реки — черновик</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1020; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #top { position: fixed; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; color: #eef0fa;
+         font: bold 18px ui-monospace, monospace; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; }
+  #cap { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 22px 16px; background: rgba(8,10,24,.78); color: #eef0fa;
+         border-left: 5px solid #8fd0ff; min-height: 52px; }
+  #cap .h { font-weight: 700; color: #8fd0ff; } #cap .m { color: #8a90b0; margin-left: 12px; }
+  #cap .s { font-size: 19px; margin-top: 4px; }
+  #help { position: fixed; top: 44px; left: 18px; color: #8a90b0; font: 13px ui-monospace, monospace; text-shadow: 0 0 3px #000; }
+</style>
+</head>
+<body>
+<div id="top"><span id="proj"></span><span id="when"></span></div>
+<div id="help">Пробел — пауза · → — коммит · +/− — скорость</div>
+<div id="cap"><div><span class="h" id="kind">COMMIT</span><span class="m" id="meta"></span></div><div class="s" id="subj"></div></div>
+<script src="three.min.js"></script>
+<script>
+// Черновик сцены «город у реки» (notes/city-scene.md). Данные — clawd city --repo <путь>:
+// на каждом коммите файлы и их размеры. Папки верхнего уровня — районы, файлы — дома (этажи — от размера).
+// Дома стоят кварталами по четыре, между кварталами улицы; по берегам — набережные. Сначала прокладывается
+// дорога, потом на квартале растут дома; проложенная дорога остаётся. Районы из начала истории — на северном
+// берегу, поздние — на южном: к ним сперва строится мост. Грузовики везут «груз» к домам, которые меняет коммит.
+// День и ночь — по времени коммита: вечером темнеет, в окнах свет, у машин фары, на набережной фонари.
+// Камера держит построенное: сначала видно только берег, потом реку, в конце — океан на востоке.
+//   city.html?city=timeline/out/city/zerocad.json [&speed=1] [&at=N — начать с N-го коммита]
+const Q = new URLSearchParams(location.search);
+const URL_ = Q.get('city') || 'timeline/out/city/zerocad.json';
+let SPEED = +Q.get('speed') || 1;
+
+const W = innerWidth, H = innerHeight;
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(W, H);
+renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const SKY_DAY = new THREE.Color(0x9fc9ee), SKY_NIGHT = new THREE.Color(0x0b1028);
+scene.background = SKY_DAY.clone();
+scene.fog = new THREE.Fog(SKY_DAY.clone(), 600, 1400);
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000);
+const CAM_DIR = new THREE.Vector3(-0.55, 0.62, 1).normalize();   // как в мультике: наискосок сверху
+const hemi = new THREE.HemisphereLight(0xbfd2ff, 0x2a2f4a, 0.8); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffe2c0, 0.85);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left: -260, right: 260, top: 260, bottom: -260, far: 1200});
+scene.add(sun, sun.target);
+
+const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+const lam = c => new THREE.MeshLambertMaterial({color: c});
+const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0) / 4294967296; };
+
+// ---------- планировка (по всей истории сразу — чтобы дома не переезжали)
+// берег: песок SAND, набережная EMB; квартал — 2×2 участка LOT, между кварталами улица STREET
+const RIVER = 16, SAND = 2, EMB = 5, LOT = 4, BLD = 3, STREET = 3, BP = 2 * LOT + STREET, GAP = 4;
+const EDGE = RIVER / 2 + SAND + EMB;                            // от середины реки до первого ряда домов
+const EMBZ = RIVER / 2 + SAND + EMB / 2;                        // середина набережной
+const ENTRY = -70;                                              // въезд в город — дорога с запада
+const PAL = [0xd8c9a8, 0xa9c4d8, 0xd8a9a9, 0xb5d8a9, 0xcdb2e0, 0xe0cfa0, 0xa0d8cf, 0xe0b080];
+const district = p => p.includes('/') ? p.split('/')[0] : '·';
+function layout(data) {
+  const first = new Map(), files = new Map();
+  data.commits.forEach((c, i) => Object.keys(c.set).forEach(p => {
+    const d = district(p);
+    if (!first.has(d)) { first.set(d, i); files.set(d, []); }
+    if (!files.get(d).includes(p)) files.get(d).push(p);
+  }));
+  const early = Math.max(3, data.commits.length * 0.1);
+  const ds = [...first.keys()].sort((a, b) => first.get(a) - first.get(b));
+  const lot = new Map(), D = new Map(), cursor = {N: 0, S: 0};
+  ds.forEach((d, k) => {
+    const bank = first.get(d) <= early ? 'N' : 'S', n = files.get(d).length, nb = Math.ceil(n / 4);
+    const bc = Math.max(1, Math.ceil(Math.sqrt(nb * 1.8))), br = Math.ceil(nb / bc), sz = bank === 'N' ? -1 : 1;
+    const x0 = cursor[bank], width = bc * BP + STREET;
+    cursor[bank] += width + GAP;
+    D.set(d, {bank, x0, sz, bc, br, width, color: PAL[k % PAL.length], name: d});
+    files.get(d).forEach((p, j) => {
+      const b = Math.floor(j / 4), s = j % 4, bx = b % bc, by = Math.floor(b / bc), sx = s % 2, sy = Math.floor(s / 2);
+      lot.set(p, {d, bx, by, x: x0 + STREET + bx * BP + sx * LOT + LOT / 2, z: sz * (EDGE + by * BP + sy * LOT + LOT / 2),
+                  sx, street: x0 + bx * BP + STREET / 2 + (sx ? BP : 0)});   // улица у дома: левая или правая кварталу
+    });
+  });
+  return {lot, D, width: Math.max(cursor.N, cursor.S)};
+}
+
+// ---------- земля, река, океан
+let WORLD;
+function world(L) {
+  const x0 = -260, oceanX = L.width + Math.max(90, L.width * 0.45);   // океан — дальше города: открывается в конце
+  const grass = lam(0x4f7a4a), sand = lam(0xd9c78f), water = lam(0x2f6fa8), sea = lam(0x245d93);
+  for (const s of [-1, 1]) {
+    const g = box(oceanX - x0, 2, 400, grass); g.position.set((x0 + oceanX) / 2, -1, s * (RIVER / 2 + SAND + 200)); g.receiveShadow = true; scene.add(g);
+    const b = box(oceanX - x0, 2.2, SAND, sand); b.position.set((x0 + oceanX) / 2, -1, s * (RIVER / 2 + SAND / 2)); scene.add(b);
+  }
+  const r = box(oceanX - x0 + 2, 1, RIVER, water); r.position.set((x0 + oceanX) / 2, -1.6, 0); scene.add(r);
+  const beach = box(10, 2.2, 800, sand); beach.position.set(oceanX + 5, -1.05, 0); scene.add(beach);
+  const o = box(1200, 1, 2000, sea); o.position.set(oceanX + 10 + 600, -1.6, 0); scene.add(o);
+  const waves = [];
+  for (let i = 0; i < 40; i++) {
+    const w = box(1, 0.2, 6 + Math.random() * 14, new THREE.MeshBasicMaterial({color: 0xa8d4ff, transparent: true, opacity: 0.5}));
+    w.position.set(oceanX + 12 + Math.random() * 300, -1, (Math.random() - 0.5) * 700); scene.add(w); waves.push(w);
+  }
+  return {oceanX, waves};
+}
+
+// ---------- ночь: 0 — день, 1 — ночь (по часам коммита, плавно)
+const night = {v: 0, t: 0};
+function nightOf(h) {
+  if (h >= 8 && h <= 17) return 0;
+  if (h > 17 && h < 20) return (h - 17) / 3;
+  if (h > 6 && h < 8) return 1 - (h - 6) / 2;
+  return 1;
+}
+const LAMP_OFF = new THREE.Color(0x6a6458), LAMP_ON = new THREE.Color(0xfff0b0);
+const lampMat = new THREE.MeshBasicMaterial({color: LAMP_OFF.clone()});
+const glowMat = new THREE.MeshBasicMaterial({color: 0xffd98a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false});
+const headMat = new THREE.MeshBasicMaterial({color: 0xe8e4d0}), tailMat = new THREE.MeshBasicMaterial({color: 0x7a1010});
+const beamMat = new THREE.MeshBasicMaterial({color: 0xfff2c0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false});
+
+// ---------- дороги: прямоугольники асфальта; кладутся от начала к концу, раз проложенная — остаётся
+const asphalt = lam(0x3d4048), dash = new THREE.MeshBasicMaterial({color: 0xe8e2c8});
+const roads = [], paved = new Set(), anims = [];
+function road(key, x1, z1, x2, z2, w, lines, instant) {
+  if (paved.has(key)) return 0;
+  paved.add(key);
+  const horiz = Math.abs(x2 - x1) >= Math.abs(z2 - z1), len = horiz ? Math.abs(x2 - x1) : Math.abs(z2 - z1);
+  const g = new THREE.Group();
+  const a = box(horiz ? len : w, 0.16, horiz ? w : len, asphalt); a.receiveShadow = true; g.add(a);
+  if (lines) for (let s = -len / 2 + 1; s < len / 2 - 1; s += 3) {
+    const d = box(horiz ? 1.4 : 0.18, 0.02, horiz ? 0.18 : 1.4, dash); d.position.set(horiz ? s : 0, 0.09, horiz ? 0 : s); g.add(d);
+  }
+  // от начала к концу: группа растёт вдоль оси дороги из точки (x1, z1)
+  const holder = new THREE.Group(); holder.position.set(x1, 0.08, z1); scene.add(holder);
+  g.position.set(horiz ? Math.sign(x2 - x1) * len / 2 : 0, 0, horiz ? 0 : Math.sign(z2 - z1) * len / 2); holder.add(g);
+  const sc = v => horiz ? holder.scale.set(v, 1, 1) : holder.scale.set(1, 1, v);
+  if (instant) sc(1); else { sc(0.001); anims.push({t: 0, dur: 0.5 + len / 60, f: k => sc(Math.max(0.001, k))}); }
+  roads.push(holder);
+  return instant ? 0 : 0.5 + len / 60;
+}
+// фонари вдоль набережной
+function lamps(x1, x2, z) {
+  for (let x = Math.ceil(x1 / 14) * 14; x <= x2; x += 14) {
+    const key = 'lamp' + x + ':' + z; if (paved.has(key)) continue; paved.add(key);
+    const side = z < 0 ? -1 : 1, zz = z + side * (EMB / 2 + 0.4);
+    const pole = box(0.25, 3.2, 0.25, lam(0x55585f)); pole.position.set(x, 1.6, zz); scene.add(pole);
+    const head = box(0.7, 0.35, 0.7, lampMat); head.position.set(x, 3.3, zz); scene.add(head);
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(3, 16), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.set(x, 0.2, zz - side * 1.5); scene.add(glow);
+  }
+}
+const embEnd = {N: ENTRY, S: null};
+function openDistrict(D, instant) {
+  const z = D.sz * EMBZ, end = D.x0 + D.width;
+  let t = 0;
+  if (D.bank === 'N') { t = road('embN' + D.name, embEnd.N, z, end, z, EMB, true, instant); lamps(embEnd.N, end, z); embEnd.N = end; }
+  else { const from = embEnd.S ?? D.x0; t = road('embS' + D.name, from, z, end, z, EMB, true, instant); lamps(from, end, z); embEnd.S = end; }
+  return t;
+}
+// квартал: улицы слева и справа от него до набережной/предыдущего ряда и улица позади ряда
+function openBlock(D, bx, by, instant) {
+  const s = D.sz, z1 = s * (EDGE + by * BP), z2 = s * (EDGE + (by + 1) * BP), xl = D.x0 + bx * BP + STREET / 2, xr = xl + BP;
+  let t = 0;
+  t = Math.max(t, road(`v${D.name}:${bx}:${by}`, xl, z1 - s * 0.5, xl, z2, STREET, false, instant));
+  t = Math.max(t, road(`v${D.name}:${bx + 1}:${by}`, xr, z1 - s * 0.5, xr, z2, STREET, false, instant));
+  t = Math.max(t, road(`h${D.name}:${bx}:${by}`, xl - STREET / 2, z2 - s * STREET / 2, xr + STREET / 2, z2 - s * STREET / 2, STREET, false, instant));
+  return t;
+}
+
+// ---------- дом: стены с окнами, крыша цвета района
+const WIN = (() => {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 32; const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#ffd98a';
+  for (const x of [4, 13, 22]) g.fillRect(x, 10, 6, 12);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; return t;
+})();
+const FLOOR = 1.1;
+const floors = bytes => Math.max(1, Math.min(34, Math.round(1 + 1.7 * Math.log2(1 + bytes / 500))));
+function makeHouse(color, p) {
+  const tex = WIN.clone(); tex.needsUpdate = true;
+  const wall = new THREE.MeshLambertMaterial({color, emissive: 0xffc860, emissiveMap: tex, emissiveIntensity: 0});
+  const roof = lam(new THREE.Color(color).multiplyScalar(0.62));
+  const m = new THREE.Mesh(new THREE.BoxGeometry(BLD, 1, BLD), [wall, wall, roof, roof, wall, wall]);
+  m.geometry.translate(0, 0.5, 0); m.castShadow = m.receiveShadow = true;
+  m.userData = {wall, tex, h: 0, hT: 0, light: 0, delay: 0, lit: hash(p) < 0.72};   // ночью горят окна у ~¾ домов
+  return m;
+}
+
+const puffs = [];
+function puff(p, n = 8, col = 0xc9c3d8) {
+  for (let i = 0; i < n; i++) {
+    const m = box(0.8, 0.8, 0.8, new THREE.MeshLambertMaterial({color: col, transparent: true}));
+    m.position.set(p.x + (Math.random() - 0.5) * 3, p.y + Math.random() * 2, p.z + (Math.random() - 0.5) * 3); scene.add(m);
+    puffs.push({m, v: new THREE.Vector3((Math.random() - 0.5) * 6, 3 + Math.random() * 4, (Math.random() - 0.5) * 6), life: 1});
+  }
+}
+
+// ---------- мост: продолжение улицы района на том берегу, секции выкладываются с севера
+const bridges = [], BRIDGE_Y = 0.5;
+function startBridge(x, instant) {
+  const deck = lam(0x8a8f9c), rail = lam(0xd0d4dc), pier = lam(0x6a6f7c);
+  const z0 = -(RIVER / 2 + SAND), n = Math.ceil((RIVER + 2 * SAND) / 2), segs = [];
+  for (let i = 0; i < n; i++) {
+    const s = new THREE.Group();
+    const d = box(4.4, 0.6, 2.05, deck); d.position.y = BRIDGE_Y - 0.3; s.add(d);
+    for (const sx of [-2.2, 2.2]) { const r = box(0.3, 0.8, 2.05, rail); r.position.set(sx, BRIDGE_Y + 0.4, 0); s.add(r); }
+    if (i % 3 === 1) { const p = box(1.4, 2.6, 1.4, pier); p.position.y = -1.1; s.add(p); }
+    s.position.set(x, 0, z0 + i * 2 + 1); s.scale.setScalar(instant ? 1 : 0.001); scene.add(s); segs.push(s);
+  }
+  const b = {segs, t: instant ? 9 : 0, done: !!instant, x}; bridges.push(b); return b;
+}
+
+// ---------- грузовики: кабина, фура, квадратные колёса; фары ночью
+const TRUCK_COLORS = [0xe8503a, 0x3a7be8, 0xf2c230, 0x4cbf6a, 0xe8e8e8, 0x9b59d0];
+const cabGeo = new THREE.BoxGeometry(1.3, 1.2, 1.3), boxGeo = new THREE.BoxGeometry(1.4, 1.5, 2.8), wheelGeo = new THREE.BoxGeometry(0.3, 0.5, 0.5);
+const lightGeo = new THREE.BoxGeometry(0.3, 0.22, 0.1), beamGeo = new THREE.PlaneGeometry(1.6, 4);
+const wheelMat = lam(0x1d1f24), cabMats = TRUCK_COLORS.map(lam), boxMats = [0xf0f0ee, 0xd8d2c0, 0xbcc8d0, 0xe8c070].map(lam);
+const trucks = [];
+function makeTruck() {
+  const g = new THREE.Group(), k = Math.floor(Math.random() * TRUCK_COLORS.length);
+  const cab = new THREE.Mesh(cabGeo, cabMats[k]); cab.position.set(0, 0.95, 1.55); g.add(cab);
+  const cargo = new THREE.Mesh(boxGeo, boxMats[Math.floor(Math.random() * boxMats.length)]); cargo.position.set(0, 1.1, -0.6); g.add(cargo);
+  for (const [x, z] of [[-0.7, 1.6], [0.7, 1.6], [-0.75, -0.2], [0.75, -0.2], [-0.75, -1.4], [0.75, -1.4]]) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat); w.position.set(x, 0.25, z); g.add(w);
+  }
+  for (const x of [-0.4, 0.4]) {
+    const h = new THREE.Mesh(lightGeo, headMat); h.position.set(x, 0.75, 2.22); g.add(h);
+    const t = new THREE.Mesh(lightGeo, tailMat); t.position.set(x, 0.5, -2.02); g.add(t);
+  }
+  const beam = new THREE.Mesh(beamGeo, beamMat); beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.12, 4.3); g.add(beam);
+  cab.castShadow = cargo.castShadow = true;
+  g.scale.setScalar(0.85); scene.add(g);
+  return g;
+}
+// маршрут по дорогам: с въезда по набережной; за реку — по мосту района; в улицу у дома
+function route(lt) {
+  const D = L.D.get(lt.d), zN = -EMBZ, pts = [[ENTRY, zN]];
+  const zh = lt.z - D.sz * (LOT / 2 - 0.2);                     // остановка — на улице, у дома
+  if (D.bank === 'N') pts.push([lt.street, zN], [lt.street, zh]);
+  else { const xb = D.bridge ?? D.x0 + STREET / 2; pts.push([xb, zN], [xb, EMBZ], [lt.street, EMBZ], [lt.street, zh]); }
+  return pts;
+}
+function sendTruck(lt) {
+  if (trucks.length > 16) return;
+  const pts = route(lt);
+  trucks.push({g: makeTruck(), path: [...pts, ...pts.slice(0, -1).reverse()], i: 0, d: 0, speed: 14 + Math.random() * 6, wait: 1.2, stop: pts.length - 1});
+}
+function moveTrucks(dt) {
+  for (let n = trucks.length - 1; n >= 0; n--) {
+    const t = trucks[n];
+    if (t.i === t.stop && t.wait > 0) { t.wait -= dt; if (t.wait > 0) continue; }
+    const a = t.path[t.i], b = t.path[t.i + 1];
+    if (!b) { scene.remove(t.g); trucks.splice(n, 1); continue; }
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 0.001;
+    t.d += t.speed * dt * SPEED ** 0.5;
+    if (t.d >= len) { t.d -= len; t.i++; if (t.i === t.stop) t.wait = 1.2; continue; }
+    const k = t.d / len, dx = (b[0] - a[0]) / len, dz = (b[1] - a[1]) / len;
+    const x = a[0] + (b[0] - a[0]) * k + dz * -0.9, z = a[1] + (b[1] - a[1]) * k + dx * 0.9;   // правая полоса
+    const onBridge = Math.abs(z) < RIVER / 2 + SAND;
+    t.g.position.set(x, onBridge ? BRIDGE_Y : 0.12, z); t.g.rotation.y = Math.atan2(dx, dz);
+  }
+}
+
+// ---------- птицы: стаи клином над городом (в мире) и пролёты у самого объектива (свой слой с перспективой)
+// воксельная птица: тело, голова, клюв, два крыла на шарнирах — машут, иногда парят
+// птица по раскраске: обычная тёмная, чайка (белая, серые крылья, чёрные кончики), пеликан (большой, длинный клюв с мешком)
+const BIRD = {
+  bird: {body: 0x2c2f38, belly: 0xd8dce6, wing: 0x2c2f38, tip: 0x2c2f38, beak: 0xe0a030, rate: 9},
+  gull: {body: 0xf4f6f8, belly: 0xffffff, wing: 0xb8c0cc, tip: 0x1d1f24, beak: 0xf2c230, rate: 8},
+  pelican: {body: 0xf0ece4, belly: 0xffffff, wing: 0xf0ece4, tip: 0x2c2f38, beak: 0xf09a30, rate: 3.5, pelican: true},
+};
+const birdMats = {};
+const bm = c => birdMats[c] || (birdMats[c] = lam(c));
+function makeBird(s = 1, kind = 'bird') {
+  const P = BIRD[kind], g = new THREE.Group();
+  const body = box(0.5, 0.45, 1.4, bm(P.body)); g.add(body);
+  const belly = box(0.42, 0.12, 1.0, bm(P.belly)); belly.position.set(0, -0.24, 0.05); g.add(belly);
+  const head = box(0.42, 0.42, 0.42, bm(P.body)); head.position.set(0, 0.12, 0.85); g.add(head);
+  if (P.pelican) {                                              // длинный клюв и мешок под ним
+    const beak = box(0.16, 0.12, 1.3, bm(P.beak)); beak.position.set(0, 0.1, 1.65); g.add(beak);
+    const pouch = box(0.2, 0.22, 0.9, bm(0xe8b070)); pouch.position.set(0, -0.06, 1.5); g.add(pouch);
+  } else { const beak = box(0.14, 0.12, 0.3, bm(P.beak)); beak.position.set(0, 0.08, 1.2); g.add(beak); }
+  const tail = box(0.5, 0.08, 0.5, bm(P.body)); tail.position.set(0, 0.05, -0.9); g.add(tail);
+  const wings = [-1, 1].map(sx => {
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.25, 0.1, 0.1); g.add(pivot);
+    const w = box(1.5, 0.08, 0.7, bm(P.wing)); w.position.x = sx * 0.75; pivot.add(w);
+    const tip = box(0.9, 0.06, 0.45, bm(P.tip)); tip.position.set(sx * 1.85, 0, -0.08); pivot.add(tip);
+    return {pivot, sx};
+  });
+  g.scale.setScalar(s); g.userData = {wings, ph: Math.random() * 6.28, glide: 0, rate: P.rate};
+  return g;
+}
+function flap(b, dt, rate = b.userData.rate || 9) {
+  const u = b.userData;
+  u.glide -= dt; if (u.glide < -2.5 && Math.random() < dt * 0.6) u.glide = 1 + Math.random() * 1.5;   // то машет, то парит
+  u.ph += dt * rate * (u.glide > 0 ? 0.15 : 1);
+  const a = u.glide > 0 ? 0.08 : Math.sin(u.ph) * 0.65;
+  for (const w of u.wings) w.pivot.rotation.z = w.sx * a;
+}
+// стая: 5–9 птиц клином, летит через город на высоте 35–60
+const flocks = [];
+function spawnFlock() {
+  const n = 5 + Math.floor(Math.random() * 5), dir = Math.random() < 0.5 ? 1 : -1;
+  const c = camC.clone(), span = camZ.v * 2.6, y = 35 + Math.random() * 25;
+  const ang = (Math.random() - 0.5) * 0.9, dx = Math.cos(ang) * dir, dz = Math.sin(ang);
+  const start = new THREE.Vector3(c.x - dx * span, y, c.z - dz * span), birds = [];
+  for (let i = 0; i < n; i++) {
+    const b = makeBird(1.3); const row = Math.ceil(i / 2), side = i % 2 ? 1 : -1;
+    b.userData.off = new THREE.Vector3(-dx * row * 2.6 + -dz * side * row * 2.2, (Math.random() - 0.5) * 0.6, -dz * row * 2.6 + dx * side * row * 2.2);
+    scene.add(b); birds.push(b);
+  }
+  flocks.push({birds, pos: start, v: new THREE.Vector3(dx, 0, dz).multiplyScalar(11 + Math.random() * 5), life: span * 2 / 11 + 6});
+}
+function moveFlocks(dt) {
+  if (flocks.length < 2 && Math.random() < dt / 9) spawnFlock();
+  for (let i = flocks.length - 1; i >= 0; i--) {
+    const f = flocks[i]; f.pos.addScaledVector(f.v, dt); f.life -= dt;
+    f.birds.forEach((b, k) => {
+      b.position.copy(f.pos).add(b.userData.off); b.position.y += Math.sin(T * 1.3 + k) * 0.3;
+      b.rotation.y = Math.atan2(f.v.x, f.v.z); flap(b, dt);
+    });
+    if (f.life <= 0) { f.birds.forEach(b => scene.remove(b)); flocks.splice(i, 1); }
+  }
+}
+
+// слой у объектива: своя сцена и перспективная камера, рисуется поверх города
+const near = new THREE.Scene(), nearCam = new THREE.PerspectiveCamera(50, W / H, 0.1, 200);
+const nearHemi = new THREE.HemisphereLight(0xdfe8ff, 0x404858, 0.9), nearSun = new THREE.DirectionalLight(0xfff0d8, 0.8);
+nearSun.position.set(-3, 5, 4); near.add(nearHemi, nearSun);
+function makeHangGlider() {                                     // дельтаплан: треугольное крыло в полоску, пилот под трапецией
+  const g = new THREE.Group();
+  const sh = new THREE.Shape(); sh.moveTo(0, 2.2); sh.lineTo(-3.4, -1); sh.lineTo(0, -0.4); sh.lineTo(3.4, -1); sh.closePath();
+  const wing = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshLambertMaterial({color: 0xe8503a, side: THREE.DoubleSide}));
+  wing.rotation.x = -Math.PI / 2; g.add(wing);
+  for (const x of [-1.2, 1.2]) {
+    const st = new THREE.Shape(); st.moveTo(x * 0.15, 1.7); st.lineTo(x * 2.2, -0.75); st.lineTo(x * 1.6, -0.62); st.closePath();
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(st), new THREE.MeshLambertMaterial({color: 0xf2c230, side: THREE.DoubleSide}));
+    m.rotation.x = -Math.PI / 2; m.position.y = 0.01; g.add(m);
+  }
+  const bar = box(1.4, 0.06, 0.06, lam(0x9aa0aa)); bar.position.set(0, -1.1, 0.3); g.add(bar);
+  for (const x of [-0.65, 0.65]) { const s = box(0.04, 1.1, 0.04, lam(0x9aa0aa)); s.position.set(x, -0.55, 0.3); s.rotation.z = -x * 0.5; g.add(s); }
+  const pilot = box(0.35, 0.35, 1.2, lam(0x3a7be8)); pilot.position.set(0, -0.95, -0.2); g.add(pilot);
+  const helm = box(0.32, 0.32, 0.32, lam(0xf0f0f0)); helm.position.set(0, -0.9, 0.5); g.add(helm);
+  const blink = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), new THREE.MeshBasicMaterial({color: 0xff3020}));
+  blink.position.set(0, 0.05, -0.4); g.add(blink); g.userData.blink = blink;
+  return g;
+}
+function makeParaglider() {                                      // параплан: дуга купола из секций, стропы, пилот
+  const g = new THREE.Group(), cols = [0xf2c230, 0x3a7be8, 0xe8503a];
+  for (let i = -5; i <= 5; i++) {
+    const a = i / 5 * 1.0, c = box(0.75, 0.32, 1.5, lam(cols[(i + 5) % 3]));
+    c.position.set(Math.sin(a) * 3.6, Math.cos(a) * 3.6 - 3.6 + 3.2, 0); c.rotation.z = -a; g.add(c);
+    if (i % 2 === 0) {
+      const top = new THREE.Vector3(c.position.x, c.position.y - 0.15, 0), bot = new THREE.Vector3(0, -0.4, 0);
+      const len = top.distanceTo(bot), l = box(0.025, len, 0.025, lam(0xe0e0e0));
+      l.position.copy(top).add(bot).multiplyScalar(0.5); l.rotation.z = Math.atan2(bot.x - top.x, top.y - bot.y); g.add(l);
+    }
+  }
+  const pilot = box(0.45, 0.6, 0.45, lam(0x4cbf6a)); pilot.position.y = -0.7; g.add(pilot);
+  const legs = box(0.35, 0.2, 0.7, lam(0x2c2f38)); legs.position.set(0, -1.05, 0.25); g.add(legs);
+  return g;
+}
+// пролёт: справа налево (или наоборот) на глубине 6–22, немного снижается и кренится
+const passes = [];
+let nextPass = 6;
+function spawnPass(kind) {
+  if (!kind) {                                                   // кто летит — по месту: у океана чайки и пеликаны, с аэропортом — самолёты
+    const opts = [['bird', 5], ['hang', 1.5], ['para', 1]];
+    if (oceanInView()) opts.push(['gull', 5], ['pelican', 2.5]);
+    if (facilities.airport) opts.push(['plane', 1.6]);
+    let r = Math.random() * opts.reduce((a, o) => a + o[1], 0);
+    kind = opts.find(o => (r -= o[1]) < 0)[0];
+  }
+  const obj = kind === 'hang' ? makeHangGlider() : kind === 'para' ? makeParaglider() : kind === 'plane' ? makePlane(0.5)
+    : makeBird(kind === 'pelican' ? 1.5 : 1, kind);
+  const depth = ['bird', 'gull', 'pelican'].includes(kind) ? 7 + Math.random() * 10 : kind === 'plane' ? 26 + Math.random() * 14 : 11 + Math.random() * 12,
+        dir = Math.random() < 0.5 ? 1 : -1;
+  const halfW = Math.tan(25 * Math.PI / 180) * depth * (W / H) + 4;
+  const y0 = (Math.random() - 0.2) * depth * 0.35;
+  near.add(obj);
+  passes.push({obj, kind, depth, dir, x: -dir * halfW, halfW, y: y0, vy: -(0.1 + Math.random() * 0.25),
+               speed: kind === 'plane' ? 14 : kind === 'pelican' ? 4 : ['bird', 'gull'].includes(kind) ? 6 + Math.random() * 4 : 3 + Math.random() * 2, t: 0});
+}
+function movePasses(dt) {
+  nextPass -= dt; if (nextPass <= 0) { spawnPass(); nextPass = 12 + Math.random() * 18; }
+  for (let i = passes.length - 1; i >= 0; i--) {
+    const p = passes[i]; p.t += dt; p.x += p.dir * p.speed * dt; p.y += p.vy * dt;
+    const o = p.obj; o.position.set(p.x, p.y + Math.sin(p.t * 1.7) * 0.2, -p.depth);
+    // камера смотрит на город сверху — и пролетающих видим сверху: летит вбок, спиной к нам, чуть покачивается
+    const roll = {bird: 1.15, gull: 1.15, pelican: 1.15, plane: 1.2, hang: 1.05, para: 0.18}[p.kind];
+    const yaw = p.kind === 'para' ? 0.75 : 0;                                    // параплан — на три четверти: видна дуга купола
+    o.rotation.set(0, p.dir * (Math.PI / 2 - yaw), 0);
+    o.rotateZ(p.dir * roll + Math.sin(p.t * 0.9) * 0.12);
+    if (o.userData.wings) flap(o, dt);
+    if (p.kind === 'plane') o.userData.blink.forEach(b => b.visible = (p.t % 1) < 0.2);
+    if (o.userData.blink) o.userData.blink.visible = (p.t % 1.2) < 0.15;
+    if (Math.abs(p.x) > p.halfW + 1) { near.remove(o); passes.splice(i, 1); }
+  }
+}
+let T = 0;
+
+// ---------- места, к которым город приходит по мере роста: вокзал (≈⅓ итогового размера), аэропорт (≈⅔); горы вдали
+let PL = null;                                                   // разметка мест (по итоговой планировке)
+const facilities = {};                                           // построенное: rail, airport
+function places(L) {
+  let depthN = 0;
+  L.D.forEach(D => { if (D.bank === 'N') depthN = Math.max(depthN, D.br * BP); });
+  const railZ = -(EDGE + depthN + 12), ap = {x: L.width * 0.35, z: railZ - 34, len: 96};
+  PL = {railZ, railX1: -260, railX2: L.width + 40, station: L.width * 0.45, ap};
+  // горы: гряда на севере за аэропортом и на западе — неровные, с лесом у подножия, снегом на высоких, в голубой дымке
+  const forest = lam(0x6f8f86), rock = lam(0x8a96a8), rock2 = lam(0x9aa4b4), snow = lam(0xf2f5fa);
+  const peak = (x, z, h, w, key) => {
+    const n = Math.max(3, Math.round(h / 3));
+    for (let k = 0; k < n; k++) {
+      const f = 1 - k / n, s = w * Math.pow(f, 0.8) + 2;
+      for (let j = 0; j < 2; j++) {                              // два бугра на ярус — склон не ровный
+        const ox = (hash(key + 'x' + k + j) - 0.5) * s * 0.5, oz = (hash(key + 'z' + k + j) - 0.5) * s * 0.4;
+        const mat = k > n * 0.72 && h > 28 ? snow : k < n * 0.3 ? forest : (k + j) % 2 ? rock2 : rock;
+        const m = box(s * (0.6 + 0.3 * hash(key + 'w' + k + j)), 3, s * (0.5 + 0.3 * hash(key + 'd' + k + j)), mat);
+        m.position.set(x + ox, k * 3 + 1.5, z + oz); scene.add(m);
+      }
+    }
+  };
+  for (let x = -220; x < WORLD.oceanX - 40; x += 22 + hash('mx' + x) * 18)
+    peak(x, railZ - 190 - hash('mz' + x) * 80, 14 + hash('mh' + x) * 30, 30 + hash('mw' + x) * 24, 'n' + x);
+  for (let z = -80; z > railZ - 200; z -= 28) peak(-250 - hash('wx' + z) * 50, z, 12 + hash('wh' + z) * 22, 28, 'w' + z);
+}
+// вокзал и железная дорога вдоль реки за северными районами
+const railMat = lam(0x8a8f9c), sleeperMat = lam(0x5a4632);
+function buildRail(instant) {
+  const {railZ, railX1, railX2, station} = PL, len = railX2 - railX1, g = new THREE.Group(); scene.add(g);
+  const bed = box(len, 0.3, 5, lam(0x7a7266)); bed.position.set((railX1 + railX2) / 2, 0.15, railZ); g.add(bed);
+  for (const dz of [-0.8, 0.8]) { const r = box(len, 0.2, 0.18, railMat); r.position.set((railX1 + railX2) / 2, 0.45, railZ + dz); g.add(r); }
+  const n = Math.floor(len / 1.6), sl = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.12, 2.6), sleeperMat, n), M = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) { M.makeTranslation(railX1 + i * 1.6, 0.32, railZ); sl.setMatrixAt(i, M); }
+  g.add(sl);
+  // вокзал: платформа, здание с крышей и часами
+  const plat = box(40, 1, 4, lam(0xb8b0a0)); plat.position.set(station, 0.5, railZ - 4.6); g.add(plat);
+  const hall = box(22, 6, 8, lam(0xd9c4a0)); hall.position.set(station, 3, railZ - 11); hall.castShadow = true; g.add(hall);
+  const roof = box(24, 1, 10, lam(0x8a4a3a)); roof.position.set(station, 6.5, railZ - 11); g.add(roof);
+  const clock = box(2.4, 2.4, 0.3, new THREE.MeshBasicMaterial({color: 0xf8f4e0})); clock.position.set(station, 5, railZ - 6.9); g.add(clock);
+  const canopy = box(40, 0.4, 4.4, lam(0x5a6070)); canopy.position.set(station, 4, railZ - 4.6); g.add(canopy);
+  for (let x = -18; x <= 18; x += 6) { const p = box(0.3, 3.5, 0.3, lam(0x5a6070)); p.position.set(station + x, 2.2, railZ - 3); g.add(p); }
+  road('railroad', station, railZ - 15, station, -EDGE - 1, STREET, false, instant);   // улица от вокзала к набережной
+  if (!instant) { g.scale.set(1, 0.001, 1); anims.push({t: 0, dur: 1.6, f: k => g.scale.set(1, Math.max(0.001, k), 1)}); }
+  facilities.rail = {g, train: makeTrain(), x: railX1, dir: 1, wait: 0};
+}
+function makeTrain() {
+  const g = new THREE.Group(), cols = [0x3a7be8, 0xd8d2c0, 0x3a7be8, 0xd8d2c0];
+  const loco = box(2.2, 2.2, 6, lam(0xe8503a)); loco.position.set(0, 1.7, 0); g.add(loco);
+  const cab = box(2.2, 1, 2, lam(0x2c2f38)); cab.position.set(0, 3.2, -1.6); g.add(cab);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.1), headMat); lamp.position.set(0, 1.9, 3.02); g.add(lamp);
+  const beam = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 8), beamMat); beam.rotation.x = -Math.PI / 2; beam.position.set(0, 0.55, 7); g.add(beam);
+  cols.forEach((c, i) => { const w = box(2.1, 2, 5.4, lam(c)); w.position.set(0, 1.6, -6.2 - i * 6); w.castShadow = true; g.add(w);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.5, 4.6), new THREE.MeshLambertMaterial({color: 0x30384a, emissive: 0xffd98a, emissiveIntensity: 0}));
+    win.position.set(0, 2.1, -6.2 - i * 6); g.add(win); (g.userData.wins = g.userData.wins || []).push(win.material); });
+  g.rotation.y = Math.PI / 2; scene.add(g);
+  return g;
+}
+function moveTrain(dt) {
+  const R = facilities.rail; if (!R) return;
+  const {railX1, railX2, station} = PL, T_ = R.train;
+  if (R.wait > 0) R.wait -= dt;
+  else {
+    const before = R.x; R.x += R.dir * 16 * dt * SPEED ** 0.5;
+    if ((before - station) * (R.x - station) <= 0 && !R.stopped) { R.x = station; R.wait = 3; R.stopped = true; }   // остановка на вокзале
+    if (R.x > railX2 - 10 || R.x < railX1 + 10) { R.dir = -R.dir; R.stopped = false; }
+    if (Math.abs(R.x - station) > 30) R.stopped = false;
+  }
+  T_.position.set(R.x, 0, PL.railZ); T_.rotation.y = R.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+  T_.userData.wins.forEach(m => m.emissiveIntensity = night.v * 1.2);
+}
+// аэропорт: полоса с разметкой, терминал, вышка; самолёты садятся с востока и взлетают на запад
+function makePlane(s = 1) {
+  const g = new THREE.Group(), white = lam(0xf4f6f8), blue = lam(0x3a7be8), grey = lam(0x9aa0aa);
+  const f = box(1.8, 1.8, 14, white); f.castShadow = true; g.add(f);
+  const nose = box(1.4, 1.3, 1.4, white); nose.position.z = 7.5; g.add(nose);
+  const stripe = box(1.84, 0.4, 13, blue); stripe.position.y = 0.2; g.add(stripe);
+  const wing = box(17, 0.3, 3, white); wing.position.set(0, -0.3, 0.5); wing.castShadow = true; g.add(wing);
+  for (const x of [-4, 4]) { const e = box(0.9, 0.9, 2.2, grey); e.position.set(x, -0.9, 1.4); g.add(e); }
+  const fin = box(0.3, 3.2, 2.4, blue); fin.position.set(0, 2.2, -6); g.add(fin);
+  const stab = box(6, 0.25, 1.6, white); stab.position.set(0, 0.6, -6.3); g.add(stab);
+  const navR = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({color: 0xff3020})); navR.position.set(-8.5, -0.3, 0.5); g.add(navR);
+  const navG = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({color: 0x30ff60})); navG.position.set(8.5, -0.3, 0.5); g.add(navG);
+  g.userData.blink = [navR, navG];
+  g.scale.setScalar(s); return g;
+}
+function buildAirport(instant) {
+  const {ap} = PL, g = new THREE.Group(); scene.add(g);
+  const apron = box(ap.len + 20, 0.2, 34, lam(0x8a8f86)); apron.position.set(ap.x, 0.1, ap.z); apron.receiveShadow = true; g.add(apron);
+  const rw = box(ap.len, 0.25, 8, asphalt); rw.position.set(ap.x, 0.15, ap.z); g.add(rw);
+  for (let x = -ap.len / 2 + 4; x < ap.len / 2 - 4; x += 6) { const d = box(3, 0.05, 0.4, dash); d.position.set(ap.x + x, 0.3, ap.z); g.add(d); }
+  for (const x of [-ap.len / 2 + 2, ap.len / 2 - 2]) for (let z = -3; z <= 3; z += 1.5) { const d = box(2.4, 0.05, 0.6, dash); d.position.set(ap.x + x, 0.3, ap.z + z); g.add(d); }
+  const term = box(30, 5, 9, lam(0xc8d0d8)); term.position.set(ap.x - 10, 2.5, ap.z + 12); term.castShadow = true; g.add(term);
+  const glass = box(30.2, 2, 9.2, new THREE.MeshLambertMaterial({color: 0x5a8ab8, emissive: 0xffd98a, emissiveIntensity: 0})); glass.position.set(ap.x - 10, 3, ap.z + 12); g.add(glass);
+  const tower = box(3, 14, 3, lam(0xd8dce2)); tower.position.set(ap.x + 14, 7, ap.z + 12); tower.castShadow = true; g.add(tower);
+  const cabin = box(5, 2.5, 5, new THREE.MeshLambertMaterial({color: 0x4a7ab0, emissive: 0x9fd0ff, emissiveIntensity: 0})); cabin.position.set(ap.x + 14, 15, ap.z + 12); g.add(cabin);
+  road('aproad', ap.x - 10, ap.z + 17, ap.x - 10, PL.railZ - 3, STREET, false, instant);   // к аэропорту — от железной дороги
+  if (!instant) { g.scale.set(1, 0.001, 1); anims.push({t: 0, dur: 2, f: k => g.scale.set(1, Math.max(0.001, k), 1)}); }
+  facilities.airport = {g, glass: glass.material, cabin: cabin.material, plane: null, next: instant ? 2 : 5};
+}
+function movePlanes(dt) {
+  const A = facilities.airport; if (!A) return;
+  A.glass.emissiveIntensity = night.v * 0.9; A.cabin.emissiveIntensity = 0.3 + night.v * 0.8;
+  const {ap} = PL, x1 = ap.x + ap.len / 2 - 6, x0 = ap.x - ap.len / 2 + 6;
+  if (!A.plane) { A.next -= dt; if (A.next <= 0) A.plane = {g: makePlane(1), x: x1 + 160, phase: 'approach', v: 30, wait: 0}; return; }
+  const P = A.plane, g = P.g; let y = 0.9, pitch = 0;
+  if (!g.parent) scene.add(g);
+  if (P.phase === 'approach') { P.x -= P.v * dt; y = 0.9 + Math.max(0, (P.x - x1) / 160) * 30; pitch = -0.08; if (P.x <= x1) P.phase = 'roll'; }
+  else if (P.phase === 'roll') { P.v = Math.max(0, P.v - 14 * dt); P.x -= P.v * dt; if (P.v <= 0) { P.phase = 'wait'; P.wait = 2.5; } }
+  else if (P.phase === 'wait') { P.wait -= dt; if (P.wait <= 0) P.phase = 'takeoff'; }
+  else { P.v += 12 * dt; P.x -= P.v * dt; const air = Math.max(0, x1 - 30 - P.x - (x1 - x0) * 0.3); y = 0.9 + air * 0.35; pitch = air > 0 ? 0.12 : 0;
+    if (P.x < x0 - 220) { scene.remove(g); A.plane = null; A.next = 10 + Math.random() * 14; return; } }
+  g.position.set(P.x, y, ap.z); g.rotation.set(0, -Math.PI / 2, 0); g.rotateX(-pitch);
+  g.userData.blink.forEach(b => b.visible = (T % 1.0) < 0.2);
+}
+// пороги по росту города: доля итогового числа домов
+let MAXH = 1;
+function checkGrowth(instant) {
+  if (!PL) return;
+  if (!facilities.rail && houses.size >= MAXH * 0.33) buildRail(instant);
+  if (!facilities.airport && houses.size >= MAXH * 0.66) buildAirport(instant);
+}
+// чайки и пеликаны — у океана: когда в кадре вода океана
+const seaBirds = [];
+function oceanInView() { return WORLD && camC.x + camZ.v * (W / H) * 1.05 > WORLD.oceanX - 5; }
+function moveSeaBirds(dt) {
+  const on = oceanInView();
+  if (on && seaBirds.length < 14 && Math.random() < dt * 1.5) {
+    const pelican = Math.random() < 0.25, b = makeBird(pelican ? 2.2 : 1.1, pelican ? 'pelican' : 'gull');
+    const cx = WORLD.oceanX + (Math.random() - 0.4) * 40, cz = (Math.random() - 0.5) * 120;
+    scene.add(b);
+    seaBirds.push({b, pelican, cx, cz, r: 6 + Math.random() * 14, a: Math.random() * 6.28, w: (Math.random() < 0.5 ? 1 : -1) * (0.3 + Math.random() * 0.3),
+                   y: pelican ? 4 + Math.random() * 3 : 10 + Math.random() * 14, life: 20 + Math.random() * 20, vz: (Math.random() - 0.5) * 6});
+  }
+  for (let i = seaBirds.length - 1; i >= 0; i--) {
+    const s = seaBirds[i]; s.life -= dt;
+    if (s.pelican) { s.cz += s.vz * dt; s.b.position.set(s.cx, s.y + Math.sin(T + i) * 0.3, s.cz); s.b.rotation.y = s.vz > 0 ? 0 : Math.PI; }   // пеликан — низко вдоль берега
+    else { s.a += s.w * dt; s.b.position.set(s.cx + Math.cos(s.a) * s.r, s.y + Math.sin(T * 0.7 + i) * 1.2, s.cz + Math.sin(s.a) * s.r);    // чайка — кружит
+      s.b.rotation.y = Math.atan2(-Math.sin(s.a) * s.w, Math.cos(s.a) * s.w); s.b.rotation.z = -Math.sign(s.w) * 0.35; }
+    flap(s.b, dt, s.b.userData.rate);
+    if (s.life <= 0 || (!on && Math.random() < dt * 0.5)) { scene.remove(s.b); seaBirds.splice(i, 1); }
+  }
+}
+
+// ---------- проигрывание
+let L, data, ci = -1, paused = false;
+const houses = new Map(), lastTouch = new Map(), sizes = new Map(), opened = new Set(), blocks = new Set();
+let wait = 0, building = null, instant = false;
+const camC = new THREE.Vector3(), camZ = {v: 0.02};
+let camTarget = {c: new THREE.Vector3(), half: 20};
+
+function applyCommit(i) {
+  const c = data.commits[i];
+  for (const p of c.del) {
+    const h = houses.get(p); if (!h) continue;
+    h.userData.hT = 0; h.userData.dying = true; if (!instant) puff(h.position.clone().setY(h.userData.h * FLOOR / 2));
+    houses.delete(p); sizes.delete(p);
+  }
+  let newSouth = null;
+  for (const [p, bytes] of Object.entries(c.set)) {
+    const lt = L.lot.get(p); if (!lt) continue;
+    const D = L.D.get(lt.d);
+    let delay = 0;
+    if (!opened.has(lt.d)) {
+      opened.add(lt.d);
+      if (D.bank === 'S') { newSouth = D; D.bridge = D.x0 + STREET / 2; }
+      else delay = openDistrict(D, instant);
+    }
+    const bk = lt.d + ':' + lt.bx + ':' + lt.by;
+    if (!blocks.has(bk)) {
+      blocks.add(bk);
+      if (D.bank === 'S' && !D.ready && !instant) (D.pending = D.pending || []).push([lt.bx, lt.by]);   // за рекой — после моста
+      else delay = Math.max(delay, openBlock(D, lt.bx, lt.by, instant));
+    }
+    let h = houses.get(p);
+    if (!h) {
+      h = makeHouse(D.color, p); h.position.set(lt.x, 0, lt.z); scene.add(h); houses.set(p, h);
+      h.userData.delay = instant ? 0 : delay + (newSouth === D ? 3.4 : 0);   // за рекой — после моста
+    }
+    h.userData.hT = floors(bytes); sizes.set(p, bytes);
+  }
+  for (const p of c.touched) lastTouch.set(p, i);
+  checkGrowth(instant);
+  if (newSouth) {
+    building = startBridge(newSouth.bridge, instant); building.D = newSouth;
+    if (instant) { openDistrict(newSouth, true); newSouth.ready = true; building = null; }
+  }
+  if (!instant) {                                                  // грузовики — к домам, которые меняет коммит
+    const to = c.touched.filter(p => houses.has(p)).sort(() => Math.random() - 0.5).slice(0, 2);
+    to.forEach((p, k) => setTimeout(() => sendTruck(L.lot.get(p)), k * 500 / SPEED));
+  }
+  night.t = nightOf(new Date(c.t).getHours() + new Date(c.t).getMinutes() / 60);
+  caption(c, i);
+}
+
+function caption(c, i) {
+  const d = new Date(c.t), p2 = n => String(n).padStart(2, '0');
+  const when = `${p2(d.getHours())}:${p2(d.getMinutes())} ${['SUN','MON','TUE','WED','THU','FRI','SAT'][d.getDay()]} ${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()}`;
+  document.getElementById('when').textContent = when;
+  let kb = 0; sizes.forEach(v => kb += v);
+  document.getElementById('proj').textContent = `${data.project}  ·  домов ${houses.size}  ·  ${Math.round(kb / 1024)} КБ`;
+  document.getElementById('kind').textContent = building ? 'НОВЫЙ РАЙОН — СТРОИМ МОСТ' : 'COMMIT';
+  document.getElementById('meta').textContent = `${when}  ·  ${c.hash}  ·  ${i + 1}/${data.commits.length}`;
+  document.getElementById('subj').textContent = c.subject;
+}
+
+function frameTarget() {
+  const b = new THREE.Box3();
+  houses.forEach(h => b.expandByPoint(h.position));
+  bridges.forEach(br => { b.expandByPoint(new THREE.Vector3(br.x, 0, -EDGE)); b.expandByPoint(new THREE.Vector3(br.x, 0, EDGE)); });
+  if (b.isEmpty()) b.expandByPoint(new THREE.Vector3(0, 0, -EDGE));
+  b.expandByPoint(new THREE.Vector3(b.min.x, 0, RIVER / 4));       // вода в кадре
+  if (facilities.rail) b.expandByPoint(new THREE.Vector3(PL.station, 0, PL.railZ - 14));
+  if (facilities.airport) { b.expandByPoint(new THREE.Vector3(PL.ap.x - PL.ap.len / 2, 0, PL.ap.z - 6)); b.expandByPoint(new THREE.Vector3(PL.ap.x + PL.ap.len / 2, 0, PL.ap.z)); }
+  if (ci >= data.commits.length - 1) b.expandByPoint(new THREE.Vector3(WORLD.oceanX + 60, 0, 0));
+  const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  camTarget = {c, half: Math.max(24, Math.max(s.x * 0.62, s.z * 1.05) * 0.75 + 12)};
+}
+
+const tmpC = new THREE.Color();
+function step(dt) {
+  if (!data) return;
+  for (let i = anims.length - 1; i >= 0; i--) { const a = anims[i]; a.t += dt; a.f(Math.min(1, a.t / a.dur)); if (a.t >= a.dur) anims.splice(i, 1); }
+  if (building) {                                                  // стройка моста держит ленту
+    building.t += dt * 1.4;
+    building.segs.forEach((s, i) => { const k = Math.min(1, Math.max(0, building.t * building.segs.length / 3 - i)); s.scale.setScalar(Math.max(0.001, k)); });
+    if (building.t >= 3.2) {
+      const D = building.D; building.done = true; building = null;
+      openDistrict(D, false); D.ready = true;
+      for (const [bx, by] of D.pending || []) openBlock(D, bx, by, false);
+      D.pending = [];
+    }
+  } else if (!paused) {
+    wait -= dt * SPEED;
+    if (wait <= 0 && ci < data.commits.length - 1) {
+      ci++; applyCommit(ci);
+      const n = Object.keys(data.commits[ci].set).length + data.commits[ci].del.length;
+      wait = Math.min(2.2, 0.45 + 0.06 * n);
+      frameTarget();
+    }
+  }
+  // ночь: небо, свет, фонари, фары
+  night.v += (night.t - night.v) * Math.min(1, dt * 0.8);
+  const n = night.v;
+  scene.background.copy(SKY_DAY).lerp(SKY_NIGHT, n); scene.fog.color.copy(scene.background);
+  hemi.intensity = 0.8 - 0.55 * n; sun.intensity = 0.85 - 0.72 * n;
+  sun.color.setHex(0xffe2c0).lerp(tmpC.setHex(0x8fa8ff), n);
+  lampMat.color.copy(LAMP_OFF).lerp(LAMP_ON, n); glowMat.opacity = 0.35 * n;
+  headMat.color.setHex(0xb8b4a0).lerp(tmpC.setHex(0xfffbe0), n); tailMat.color.setHex(0x7a1010).lerp(tmpC.setHex(0xff3020), n);
+  beamMat.opacity = 0.32 * n;
+  // дома растут / сносятся; окна: ночью горят у большинства, днём светятся только свежие правки
+  houses.forEach((h, p) => {
+    const u = h.userData;
+    if (u.delay > 0) { u.delay -= dt; h.scale.y = 0.01; return; }
+    u.h += (u.hT - u.h) * Math.min(1, dt * 4);
+    h.scale.y = Math.max(0.01, u.h * FLOOR); u.tex.repeat.set(1, Math.max(1, Math.round(u.h)));
+    const age = ci - (lastTouch.get(p) ?? -999), fresh = age < 0 ? 0 : Math.max(0, 1 - age / 30);
+    const want = n * (u.lit ? 1.1 : 0.12) + fresh * (0.5 + 0.6 * n);
+    u.light += (want - u.light) * Math.min(1, dt * 3);
+    u.wall.emissiveIntensity = u.light;
+  });
+  scene.children.filter(o => o.userData && o.userData.dying).forEach(h => {
+    h.scale.y *= Math.pow(0.02, dt); h.position.y -= dt * 2;
+    if (h.scale.y < 0.05) scene.remove(h);
+  });
+  for (let i = puffs.length - 1; i >= 0; i--) {
+    const f = puffs[i]; f.life -= dt * 1.2; f.v.y -= 9 * dt; f.m.position.addScaledVector(f.v, dt);
+    f.m.material.opacity = Math.max(0, f.life); if (f.life <= 0) { scene.remove(f.m); puffs.splice(i, 1); }
+  }
+  moveTrucks(dt);
+  T += dt; moveFlocks(dt); movePasses(dt); moveTrain(dt); movePlanes(dt); moveSeaBirds(dt);
+  // и просто машины: катаются с въезда к случайным домам
+  if (houses.size && trucks.length < 4 && Math.random() < dt * 0.5) {
+    const ks = [...houses.keys()], p = ks[Math.floor(Math.random() * ks.length)];
+    if (houses.get(p).userData.delay <= 0) sendTruck(L.lot.get(p));
+  }
+  WORLD.waves.forEach((w, i) => { w.position.x -= dt * (6 + i % 5); if (w.position.x < WORLD.oceanX + 12) w.position.x += 300; });
+  const k = Math.min(1, dt * 1.2);
+  camC.lerp(camTarget.c, k); camZ.v += (camTarget.half - camZ.v) * k;
+}
+
+function draw() {
+  const a = W / H, h = camZ.v;
+  Object.assign(cam, {left: -h * a, right: h * a, top: h, bottom: -h}); cam.updateProjectionMatrix();
+  cam.position.copy(camC).addScaledVector(CAM_DIR, 800); cam.lookAt(camC);
+  sun.position.copy(camC).add(new THREE.Vector3(-160, 260, 120)); sun.target.position.copy(camC);
+  renderer.autoClear = true; renderer.render(scene, cam);
+  // слой у объектива — поверх, со своей глубиной; ночью силуэты темнеют
+  nearHemi.intensity = 0.9 - 0.65 * night.v; nearSun.intensity = 0.8 - 0.7 * night.v;
+  renderer.autoClear = false; renderer.clearDepth(); renderer.render(near, nearCam);
+}
+
+let last = performance.now();
+function frame(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; step(dt); draw(); requestAnimationFrame(frame); }
+
+addEventListener('keydown', e => {
+  if (e.code === 'Space') paused = !paused;
+  if (e.key === '+' || e.key === '=') SPEED = Math.min(16, SPEED * 1.5);
+  if (e.key === '-') SPEED = Math.max(0.25, SPEED / 1.5);
+  if (e.key === 'ArrowRight' && data && ci < data.commits.length - 1 && !building) { ci++; applyCommit(ci); frameTarget(); }
+});
+
+fetch(URL_).then(r => r.json()).then(d => {
+  data = d; L = layout(d); WORLD = world(L); places(L);
+  { const live = new Set(); for (const c of d.commits) { Object.keys(c.set).forEach(p => live.add(p)); c.del.forEach(p => live.delete(p)); MAXH = Math.max(MAXH, live.size); } }
+  const at = Math.max(0, Math.min(d.commits.length - 1, +Q.get('at') || 0));
+  instant = true;
+  for (let i = 0; i < at; i++) { ci = i; applyCommit(i); }
+  instant = false;
+  houses.forEach(h => { h.userData.h = h.userData.hT; });
+  if (at === 0) openDistrict(L.D.values().next().value, false);   // с первого кадра — набережная
+  night.v = night.t;
+  frameTarget(); camC.copy(camTarget.c); camZ.v = camTarget.half;
+  requestAnimationFrame(frame);
+});
+window.city = {facilities, seaBirds, get PL() { return PL; }, spawnPass, spawnFlock, passes, flocks, get ci() { return ci; }, houses, bridges, trucks, roads, night, get L() { return L; }, get data() { return data; }, step};
+</script>
+</body>
+</html>
