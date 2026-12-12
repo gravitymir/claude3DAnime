@@ -1,6 +1,6 @@
 //! Сервер мультика на стандартной библиотеке: отдаёт файлы из папки проекта и принимает кадры рендера.
 //!
-//!   clawd serve [порт]      (по умолчанию 9023)
+//!   clawd serve [порт] [--no-usage]      (по умолчанию 9023; раз в 10 минут пишет лимиты 5H/WEEK — clawd usage)
 //!
 //! GET  — файлы из папки проекта ("/" — index.html).
 //! POST /save?name=clip.mp4      — тело пишется в recordings/clip.mp4 (ролик из MediaRecorder)
@@ -25,7 +25,7 @@ pub fn out_dir() -> PathBuf {
 }
 
 pub fn main(args: &[String]) -> i32 {
-    let port: u16 = args.first().and_then(|s| s.parse().ok()).unwrap_or(9023);
+    let port: u16 = args.iter().find_map(|s| s.parse().ok()).unwrap_or(9023);
     let l = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
@@ -34,6 +34,10 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     println!("http://127.0.0.1:{port}/");
+    // лимиты 5H/WEEK раз в 10 минут, пока сервер работает (&--no-usage — не опрашивать)
+    if !args.iter().any(|a| a == "--no-usage") {
+        super::statusline::poll_loop(600);
+    }
     run(l);
     0
 }

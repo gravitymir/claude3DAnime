@@ -1329,7 +1329,10 @@ pub fn main(argv: &[String]) -> i32 {
     let summary: Vec<String> = sorted.iter().map(|(k, v)| format!("{} {}", k, v)).collect();
     let n_events = events.len();
     let doc = obj! {
-        "usage" => usage, "project" => name.clone(), "generated" => now_iso(),
+        "usage" => usage,
+        // статистика Claude Code по дням (как вкладка Stats): токены, сообщения, сессии, стрики — clawd stats
+        "stats" => super::stats::compute().map(|s| s.to_json()).unwrap_or(Value::Null),
+        "project" => name.clone(), "generated" => now_iso(),
         "match" => mtch.clone(), "pcb" => a.pcb.clone(), "sessions" => sessions,
         "commits" => commits.into_iter().map(Value::Object).collect::<Vec<_>>(),
         "counts" => kinds.clone(), "events" => events.into_iter().map(Value::Object).collect::<Vec<_>>(),

@@ -2741,9 +2741,11 @@ function tlStamina(ms) {
   const U = TL.data.usage || [];
   if (U.length && ms >= U[0][0] && Q.get('realstamina') !== '0') {
     let lo = 0, hi = U.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (U[m][0] <= ms) lo = m; else hi = m - 1; }
-    const [, h5, wk, r5, rw] = U[lo];
-    const v = (p, r) => p == null || (r && ms >= r * 1000) ? 1 : 1 - p / 100;
-    return [v(h5, r5), v(wk, rw)].map(x => Math.max(0, Math.min(1, x)));
+    const [t, h5, wk, r5, rw] = U[lo];
+    // без времени сброса (замер вручную, clawd usage): 5H сбрасывается через 5 часов после замера, неделя — в среду 6:00
+    const gone5 = r5 ? ms >= r5 * 1000 : ms - t >= 5 * 3600e3, goneW = rw ? ms >= rw * 1000 : weekStart(ms) > t;
+    const v = (p, gone) => p == null || gone ? 1 : 1 - p / 100;
+    return [v(h5, gone5), v(wk, goneW)].map(x => Math.max(0, Math.min(1, x)));
   }
   if (!TL.stT) {
     const evs = (TL.data.events || []).filter(e => STAM_W[e.kind]);
