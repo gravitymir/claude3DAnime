@@ -56,55 +56,208 @@ const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = M
 
 // ---------- планировка (по всей истории сразу — чтобы дома не переезжали)
 // берег: песок SAND, набережная EMB; квартал — 2×2 участка LOT, между кварталами улица STREET
-const RIVER = 16, SAND = 2, EMB = 5, LOT = 4, BLD = 3, STREET = 3, BP = 2 * LOT + STREET, GAP = 4;
+const RIVER = 16, SAND = 2, EMB = 5, LOT = 4, BLD = 3, STREET = 3, BP = 2 * LOT + STREET, GAP = 4;  // (запас)
 const EDGE = RIVER / 2 + SAND + EMB;                            // от середины реки до первого ряда домов
 const EMBZ = RIVER / 2 + SAND + EMB / 2;                        // середина набережной
 const ENTRY = -70;                                              // въезд в город — дорога с запада
 const PAL = [0xd8c9a8, 0xa9c4d8, 0xd8a9a9, 0xb5d8a9, 0xcdb2e0, 0xe0cfa0, 0xa0d8cf, 0xe0b080];
 const district = p => p.includes('/') ? p.split('/')[0] : '·';
-function layout(data) {
+// Генплан: название проекта (как на GitHub) расчерчено на земле сеткой кварталов — строить можно только внутри букв.
+// Первая половина названия — на северном берегу (буквы стоят на набережной), вторая — на южном (висят от набережной вниз).
+// Сам план не виден: проступает дорогами и домами по мере роста; на финале камера взлетает — и город читается словом.
+function splitTitle(t) {
+  if (t.length < 5) return [t, ''];
+  const cand = [];
+  for (let i = 1; i < t.length; i++) {
+    if (/[-_ .]/.test(t[i])) cand.push([i, i + 1]);
+    else if (/[a-z0-9]/.test(t[i - 1]) && /[A-Z]/.test(t[i])) cand.push([i, i]);
+  }
+  const mid = t.length / 2;
+  const best = cand.sort((a, b) => Math.abs(a[0] - mid) - Math.abs(b[0] - mid))[0];
+  const [a, b] = best && Math.abs(best[0] - mid) <= t.length * 0.3 ? best : [Math.ceil(mid), Math.ceil(mid)];
+  return [t.slice(0, a), t.slice(b)];
+}
+// маска строки текста: клетки-кварталы, ряд 0 — у реки; rows — высота заглавной в кварталах
+function textMask(text, rows, south) {
+  if (!text) return {cells: [], cols: 0};
+  const P = 240, cv = document.createElement('canvas'), x = cv.getContext('2d'), font = `bold ${P}px Arial, Helvetica, sans-serif`;
+  x.font = font; const asc = x.measureText('H').actualBoundingBoxAscent, c = asc / rows;
+  x.letterSpacing = `${Math.round(c * 1.1)}px`;                  // между буквами — хотя бы один пустой ряд кварталов
+  const w = Math.ceil(x.measureText(text).width + c * 2);
+  cv.width = w; cv.height = Math.ceil(asc + 4);
+  x.font = font; x.letterSpacing = `${Math.round(c * 1.1)}px`; x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
+  x.fillText(text, c, asc + 2);
+  const img = x.getImageData(0, 0, cv.width, cv.height).data, base = asc + 2, cols = Math.ceil(w / c), cells = [];
+  for (let cx = 0; cx < cols; cx++) for (let r = 0; r < rows; r++) {
+    // r — ряд снизу (от базовой линии) вверх
+    let sum = 0, n = 0;
+    for (let yy = base - (r + 1) * c; yy < base - r * c; yy += 2) for (let xx = cx * c; xx < (cx + 1) * c; xx += 2) {
+      const X = Math.floor(xx), Y = Math.floor(yy); if (X < 0 || Y < 0 || X >= cv.width || Y >= cv.height) continue;
+      sum += img[(Y * cv.width + X) * 4 + 3] / 255; n++;
+    }
+    if (n && sum / n > 0.42) cells.push({cx, gy: south ? rows - 1 - r : r});
+  }
+  // слева пустые колонки — убрать
+  const minX = Math.min(...cells.map(q => q.cx)); cells.forEach(q => q.cx -= minX);
+  return {cells, cols: Math.max(...cells.map(q => q.cx)) + 1};
+}
+function layout(data, title) {
   const first = new Map(), files = new Map();
   data.commits.forEach((c, i) => Object.keys(c.set).forEach(p => {
     const d = district(p);
     if (!first.has(d)) { first.set(d, i); files.set(d, []); }
     if (!files.get(d).includes(p)) files.get(d).push(p);
   }));
-  const early = Math.max(3, data.commits.length * 0.1);
   const ds = [...first.keys()].sort((a, b) => first.get(a) - first.get(b));
-  const lot = new Map(), D = new Map(), cursor = {N: 0, S: 0};
+  const F = ds.reduce((a, d) => a + files.get(d).length, 0);
+  const [t1, t2] = splitTitle(title);
+  // масштаб плана: кварталов примерно на полфайла (≈2 дома на квартал), но буквы не ниже 11 кварталов — иначе не прочесть;
+  // лишние участки становятся скверами
+  let rows = +(Q.get('rows') || 11), mN, mS;
+  for (; rows < 60; rows++) {
+    mN = textMask(t1, rows, false); mS = textMask(t2, rows, true);
+    if (mN.cells.length + mS.cells.length >= F * 0.5) break;
+  }
+  // строки — по центру друг под другом
+  const cols = Math.max(mN.cols, mS.cols), offN = Math.floor((cols - mN.cols) / 2), offS = Math.floor((cols - mS.cols) / 2);
+  mN.cells.forEach(q => { q.cx += offN; q.bank = 'N'; }); mS.cells.forEach(q => { q.cx += offS; q.bank = 'S'; });
+  // районы — по берегам: ранние на северную строку, пока её доля не набрана; остальные — за реку
+  const capN = mN.cells.length, capS = mS.cells.length, D = new Map(), byBank = {N: [], S: []};
+  let acc = 0;
   ds.forEach((d, k) => {
-    const bank = first.get(d) <= early ? 'N' : 'S', n = files.get(d).length, nb = Math.ceil(n / 4);
-    const bc = Math.max(1, Math.ceil(Math.sqrt(nb * 1.8))), br = Math.ceil(nb / bc), sz = bank === 'N' ? -1 : 1;
-    const x0 = cursor[bank], width = bc * BP + STREET;
-    cursor[bank] += width + GAP;
-    D.set(d, {bank, x0, sz, bc, br, width, color: PAL[k % PAL.length], name: d});
-    files.get(d).forEach((p, j) => {
-      const b = Math.floor(j / 4), s = j % 4, bx = b % bc, by = Math.floor(b / bc), sx = s % 2, sy = Math.floor(s / 2);
-      lot.set(p, {d, bx, by, x: x0 + STREET + bx * BP + sx * LOT + LOT / 2, z: sz * (EDGE + by * BP + sy * LOT + LOT / 2),
-                  sx, street: x0 + bx * BP + STREET / 2 + (sx ? BP : 0)});   // улица у дома: левая или правая кварталу
+    const n = files.get(d).length;
+    const bank = !capS ? 'N' : !capN ? 'S' : (k === 0 || (acc + n / 2) / F < capN / (capN + capS)) && !(k === ds.length - 1 && !byBank.S.length) ? 'N' : 'S';
+    acc += n;
+    const Dd = {bank, sz: bank === 'N' ? -1 : 1, color: PAL[k % PAL.length], name: d, n, cells: []};
+    D.set(d, Dd); byBank[bank].push(Dd);
+  });
+  // клетки строки — слева направо (по колонкам, от реки): район получает свой кусок букв, пропорционально числу файлов
+  const lot = new Map(), cellOf = new Map();
+  for (const [bank, m] of [['N', mN], ['S', mS]]) {
+    const cells = [...m.cells].sort((a, b) => a.cx - b.cx || a.gy - b.gy), list = byBank[bank];
+    if (!list.length) continue;
+    const tot = list.reduce((a, Dd) => a + Dd.n, 0);
+    let k = 0;
+    list.forEach((Dd, j) => {
+      const take = j === list.length - 1 ? cells.length - k : Math.max(1, Math.min(cells.length - k - (list.length - 1 - j), Math.round(cells.length * Dd.n / tot)));
+      Dd.cells = cells.slice(k, k + take); k += take;
+    });
+  }
+  D.forEach(Dd => {
+    Dd.cells.forEach(q => { q.d = Dd.name; cellOf.set(Dd.bank + ':' + q.cx + ':' + q.gy, q); });
+    if (!Dd.cells.length) return;
+    Dd.minX = Math.min(...Dd.cells.map(q => q.cx)) * BP; Dd.maxX = (Math.max(...Dd.cells.map(q => q.cx)) + 1) * BP + STREET;
+    // дома — по кругу по кварталам, от реки наружу: сначала по одному в каждый квартал, потом по второму…
+    const order = [...Dd.cells].sort((a, b) => a.gy - b.gy || a.cx - b.cx), nb = order.length;
+    files.get(Dd.name).forEach((p, j) => {
+      const q = order[j % nb], slot = Math.floor(j / nb);
+      if (slot > 3) return;                                       // кварталы полны: такой файл в городе не строится
+      const sx = slot % 2, sy = Math.floor(slot / 2);
+      q.used = (q.used || 0) | (1 << slot);
+      lot.set(p, {d: Dd.name, cx: q.cx, gy: q.gy, sx, sy, x: STREET + q.cx * BP + sx * LOT + LOT / 2, z: Dd.sz * (EDGE + q.gy * BP + sy * LOT + LOT / 2),
+                  street: q.cx * BP + STREET / 2 + (sx ? BP : 0)});   // улица у дома: левая или правая кварталу
     });
   });
-  return {lot, D, width: Math.max(cursor.N, cursor.S)};
+  const all = [...mN.cells, ...mS.cells];
+  // буква касается набережной? — нет: к ней ведёт подъезд (дорога через траву) от нижней клетки
+  for (const m of [mN, mS]) {
+    const key = q => q.cx + ':' + q.gy, at = new Map(m.cells.map(q => [key(q), q])), seen = new Set();
+    for (const q0 of m.cells) {
+      if (seen.has(key(q0))) continue;
+      const comp = [], st = [q0]; seen.add(key(q0));
+      while (st.length) { const q = st.pop(); comp.push(q);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = at.get((q.cx + dx) + ':' + (q.gy + dy)); if (n && !seen.has(key(n))) { seen.add(key(n)); st.push(n); } } }
+      if (!comp.some(q => q.gy === 0)) comp.sort((a, b) => a.gy - b.gy || a.cx - b.cx)[0].access = true;
+    }
+  }
+  const depth = b => Math.max(0, ...all.filter(q => q.bank === b).map(q => q.gy + 1));
+  return {lot, D, cellOf, cells: all, width: cols * BP + STREET, depthN: depth('N'), depthS: depth('S'), title: [t1, t2], rows};
 }
 
 // ---------- земля, река, океан
 let WORLD;
 function world(L) {
-  const x0 = -260, oceanX = L.width + Math.max(90, L.width * 0.45);   // океан — дальше города: открывается в конце
+  const x0 = -700, oceanX = L.width + Math.max(90, L.width * 0.45);   // океан — дальше города: открывается в конце
   const grass = lam(0x4f7a4a), sand = lam(0xd9c78f), water = lam(0x2f6fa8), sea = lam(0x245d93);
   for (const s of [-1, 1]) {
-    const g = box(oceanX - x0, 2, 400, grass); g.position.set((x0 + oceanX) / 2, -1, s * (RIVER / 2 + SAND + 200)); g.receiveShadow = true; scene.add(g);
-    const b = box(oceanX - x0, 2.2, SAND, sand); b.position.set((x0 + oceanX) / 2, -1, s * (RIVER / 2 + SAND / 2)); scene.add(b);
+    const g = box(oceanX - x0, 2, 1000, grass); g.position.set((x0 + oceanX) / 2, -1, s * (RIVER / 2 + SAND + 500)); g.receiveShadow = true; scene.add(g);
+    const b = box(oceanX - x0, 2.2, SAND, sand); b.position.set((x0 + oceanX) / 2, -1, s * (RIVER / 2 + SAND / 2)); b.receiveShadow = true; scene.add(b);
+    // пляж вдоль океана — двумя половинами: между ними устье, река втекает в океан
+    const half = 1000 - RIVER / 2;
+    const bh = box(10, 2.2, half, sand); bh.position.set(oceanX + 5, -1.05, s * (RIVER / 2 + half / 2)); bh.receiveShadow = true; scene.add(bh);
+    // песчаные косы по краям устья — слегка выступают в море
+    const spit = box(6, 2.2, 4, sand); spit.position.set(oceanX + 13, -1.05, s * (RIVER / 2 + 2)); spit.receiveShadow = true; scene.add(spit);
   }
-  const r = box(oceanX - x0 + 2, 1, RIVER, water); r.position.set((x0 + oceanX) / 2, -1.6, 0); scene.add(r);
-  const beach = box(10, 2.2, 800, sand); beach.position.set(oceanX + 5, -1.05, 0); scene.add(beach);
-  const o = box(1200, 1, 2000, sea); o.position.set(oceanX + 10 + 600, -1.6, 0); scene.add(o);
+  const r = box(oceanX - x0 + 14, 1, RIVER, water); r.position.set((x0 + oceanX + 14) / 2, -1.6, 0); r.receiveShadow = true; scene.add(r);
+  const o = box(1200, 1, 2400, sea); o.position.set(oceanX + 10 + 600, -1.6, 0); o.receiveShadow = true; scene.add(o);
+  // струи течения в устье — бегут к морю
+  const flow = [];
+  for (let i = 0; i < 10; i++) {
+    const f = box(4 + Math.random() * 5, 0.15, 0.6, new THREE.MeshBasicMaterial({color: 0x9cc8ee, transparent: true, opacity: 0.45}));
+    f.position.set(oceanX - 40 + Math.random() * 60, -1.05, (Math.random() - 0.5) * (RIVER - 3)); scene.add(f); flow.push(f);
+  }
   const waves = [];
   for (let i = 0; i < 40; i++) {
     const w = box(1, 0.2, 6 + Math.random() * 14, new THREE.MeshBasicMaterial({color: 0xa8d4ff, transparent: true, opacity: 0.5}));
     w.position.set(oceanX + 12 + Math.random() * 300, -1, (Math.random() - 0.5) * 700); scene.add(w); waves.push(w);
   }
-  return {oceanX, waves};
+  return {oceanX, waves, flow};
+}
+
+// ---------- облака: воксельные, плывут по ветру, тень от них ползёт по городу (настоящая, от солнца)
+// три яруса: нижние кучевые — упираются в горы-великаны, средние — крупнее и бледнее, верхние — тонкие перистые над вершинами
+const CLOUD_Y = 75, clouds = [];
+const LAYERS = [
+  {y: 72,  dy: 14, n: 4, op: 0.82, sz: 1.0, th: 1.0, v: 2.5},
+  {y: 106, dy: 8,  n: 3, op: 0.66, sz: 1.5, th: 0.8, v: 3.5},
+  {y: 152, dy: 10, n: 3, op: 0.45, sz: 2.2, th: 0.3, v: 5.5},
+].map(l => ({...l, mat: new THREE.MeshLambertMaterial({color: 0xffffff, transparent: true, opacity: l.op})}));
+function makeCloud(Ly) {
+  const g = new THREE.Group(), n = 4 + Math.floor(Math.random() * 5), sz = Ly.sz * (1 + Math.random() * 0.8);
+  for (let i = 0; i < n; i++) {
+    const w = (10 + Math.random() * 14) * sz, d = (8 + Math.random() * 10) * sz, h = (5 + Math.random() * 7) * Ly.th;
+    const b = box(w, h, d, Ly.mat); b.castShadow = Ly.op > 0.5;   // перистые тени почти не дают
+    b.position.set((i - n / 2) * 7 * sz + Math.random() * 4, h / 2 + (i % 2) * 1.5 * Ly.th, (Math.random() - 0.5) * 10 * sz);
+    g.add(b);
+  }
+  g.userData = {L: Ly, v: Ly.v * (0.8 + Math.random() * 0.5), r: n * 3.5 * sz + 6, cool: 0};
+  scene.add(g); return g;
+}
+function cloudSpan() { return camZ.v * (W / H) * 1.6 + 80; }
+function placeCloud(c, anywhere) {
+  const span = cloudSpan(), u = c.userData, Ly = u.L;
+  u.v = Math.abs(u.v); u.cool = 0;                                 // ветер дует на восток; отскочившее облако новым приходит с запада
+  // облака висят высоко: в изометрии их видно выше той земли, на которую падает тень — держим их вокруг центра кадра;
+  // часть нижних и средних — над горами, чтобы было обо что упираться
+  const hills = Ly.y < 140 && PEAKS.length && Math.random() < 0.35;
+  const z = hills ? PL.railZ - 215 + (Math.random() - 0.5) * 60 : camC.z + (Math.random() * 2 - 1) * span * 0.8 + 60 + (Ly.y - 72) * 0.8;
+  c.position.set(camC.x + (anywhere ? (Math.random() * 2 - 1) * span : -span), Ly.y + Math.random() * Ly.dy, z);
+}
+function moveClouds(dt) {
+  const k = +(Q.get('clouds') ?? 1);                               // множитель: 0 — без облаков, 2 — вдвое гуще
+  for (const Ly of LAYERS) {
+    const want = Math.round(Ly.n * k);
+    while (clouds.filter(c => c.userData.L === Ly).length < want) { const c = makeCloud(Ly); placeCloud(c, true); clouds.push(c); }
+  }
+  const span = cloudSpan();
+  clouds.forEach(c => {
+    const u = c.userData; u.cool -= dt;
+    c.position.x += u.v * dt;
+    // упёрлось в гору — отскок: плывёт обратно, чуть сплющившись от удара
+    if (u.cool <= 0) for (const P of PEAKS) {
+      const r = peakR(P, c.position.y);
+      if (r > 0 && Math.abs(c.position.z - P.z) < r + u.r * 0.5 && Math.abs(c.position.x - P.x) < r + u.r && Math.sign(P.x - c.position.x) === Math.sign(u.v)) {
+        u.v = -u.v * 0.7; u.cool = 4; c.scale.set(0.8, 1.15, 1.1); break;
+      }
+    }
+    c.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 1.5));
+    if (Math.abs(c.position.x - camC.x) > span * 1.05) placeCloud(c, false);
+  });
+  // ночью облака серые и почти прозрачные
+  LAYERS.forEach(Ly => { Ly.mat.color.setRGB(1 - 0.7 * night.v, 1 - 0.68 * night.v, 1 - 0.6 * night.v); Ly.mat.opacity = Ly.op * (1 - 0.55 * night.v) * (1 - 0.7 * Math.max(0, camDir.y - CAM_DIR.y) / (TOP_DIR.y - CAM_DIR.y)); });
+  // тени ложатся на всё, что в кадре: тень-камера солнца растёт вместе с кадром
+  const e = Math.max(260, camZ.v * (W / H) * 1.5 + 110);
+  if (sun.shadow.camera.right !== e) { Object.assign(sun.shadow.camera, {left: -e, right: e, top: e, bottom: -e}); sun.shadow.camera.updateProjectionMatrix(); }
 }
 
 // ---------- ночь: 0 — день, 1 — ночь (по часам коммита, плавно)
@@ -151,22 +304,51 @@ function lamps(x1, x2, z) {
     const glow = new THREE.Mesh(new THREE.CircleGeometry(3, 16), glowMat); glow.rotation.x = -Math.PI / 2; glow.position.set(x, 0.2, zz - side * 1.5); scene.add(glow);
   }
 }
-const embEnd = {N: ENTRY, S: null};
+// набережная района: на севере — от въезда до конца района; на юге — от моста по всему району
+const embEnd = {N: ENTRY};
 function openDistrict(D, instant) {
-  const z = D.sz * EMBZ, end = D.x0 + D.width;
+  const z = D.sz * EMBZ;
+  if (D.bank === 'N') {
+    const end = Math.max(embEnd.N, D.maxX ?? 0); if (end <= embEnd.N) return 0;
+    const t = road('embN' + D.name, embEnd.N, z, end, z, EMB, true, instant); lamps(embEnd.N, end, z); embEnd.N = end; return t;
+  }
+  const a = Math.min(D.minX ?? 0, D.bridge ?? 1e9), b = Math.max(D.maxX ?? 0, D.bridge ?? -1e9) + STREET;
+  const t = road('embS' + D.name, D.bridge ?? a, z, b, z, EMB, true, instant);
+  if (D.bridge != null && a < D.bridge) road('embS<' + D.name, D.bridge, z, a, z, EMB, true, instant);
+  lamps(a, b, z); return t;
+}
+// квартал (cx, gy): улицы по обе стороны — от набережной до него (через пустоты букв — как подъезд), улица перед ним и позади
+const zRow = (s, r) => s * (EDGE + r * BP);
+function openBlock(D, cx, gy, instant, park) {
+  const s = D.sz, b = D.bank, xl = cx * BP + STREET / 2, xr = xl + BP;
   let t = 0;
-  if (D.bank === 'N') { t = road('embN' + D.name, embEnd.N, z, end, z, EMB, true, instant); lamps(embEnd.N, end, z); embEnd.N = end; }
-  else { const from = embEnd.S ?? D.x0; t = road('embS' + D.name, from, z, end, z, EMB, true, instant); lamps(from, end, z); embEnd.S = end; }
+  // вертикальные улицы — только внутри букв (по линии между двумя клетками, если хоть одна из них в плане), чтобы не резать пустоты букв;
+  // у отдельной буквы, не касающейся набережной, — подъезд по траве
+  const inPlan = (c, r) => L.cellOf.has(b + ':' + c + ':' + r), me = L.cellOf.get(b + ':' + cx + ':' + gy);
+  for (const [li, x] of [[cx, xl], [cx + 1, xr]])
+    for (let r = 0; r <= gy; r++)
+      if (r === gy || inPlan(li - 1, r) || inPlan(li, r) || (me && me.access && li === cx))
+        t = Math.max(t, road(`v${b}:${li}:${r}`, x, zRow(s, r) - s * (r ? STREET / 2 : 0.5), x, zRow(s, r + 1), STREET, false, instant));
+  t = Math.max(t, road(`h${b}:${cx}:${gy}`, xl - STREET / 2, zRow(s, gy + 1) - s * STREET / 2, xr + STREET / 2, zRow(s, gy + 1) - s * STREET / 2, STREET, false, instant));
+  if (gy > 0) t = Math.max(t, road(`h${b}:${cx}:${gy - 1}`, xl - STREET / 2, zRow(s, gy) - s * STREET / 2, xr + STREET / 2, zRow(s, gy) - s * STREET / 2, STREET, false, instant));
+  // плитка квартала: светлая на домах, зеленее — в сквере; из плиток и складываются буквы
+  const pl = box(2 * LOT + 0.4, 0.1, 2 * LOT + 0.4, park ? parkMat : plateMat);
+  pl.position.set(STREET + cx * BP + LOT, 0.05, s * (EDGE + gy * BP + LOT)); pl.receiveShadow = true; scene.add(pl);
+  if (!instant) { pl.scale.setScalar(0.001); anims.push({t: -t * 0.5, dur: 0.4, f: k => pl.scale.setScalar(Math.max(0.001, k))}); }
+  // на участках, где по плану дома нет, — деревья (сквер); в парке — на всех
+  const q = L.cellOf.get(b + ':' + cx + ':' + gy), used = park ? 0 : (q && q.used) || 0;
+  for (let slot = 0; slot < 4; slot++) if (!(used & (1 << slot)))
+    tree(STREET + cx * BP + (slot % 2) * LOT + LOT / 2, s * (EDGE + gy * BP + Math.floor(slot / 2) * LOT + LOT / 2), instant ? 0 : t);
   return t;
 }
-// квартал: улицы слева и справа от него до набережной/предыдущего ряда и улица позади ряда
-function openBlock(D, bx, by, instant) {
-  const s = D.sz, z1 = s * (EDGE + by * BP), z2 = s * (EDGE + (by + 1) * BP), xl = D.x0 + bx * BP + STREET / 2, xr = xl + BP;
-  let t = 0;
-  t = Math.max(t, road(`v${D.name}:${bx}:${by}`, xl, z1 - s * 0.5, xl, z2, STREET, false, instant));
-  t = Math.max(t, road(`v${D.name}:${bx + 1}:${by}`, xr, z1 - s * 0.5, xr, z2, STREET, false, instant));
-  t = Math.max(t, road(`h${D.name}:${bx}:${by}`, xl - STREET / 2, z2 - s * STREET / 2, xr + STREET / 2, z2 - s * STREET / 2, STREET, false, instant));
-  return t;
+const plateMat = lam(0xc9c2b2), parkMat = lam(0x8fae7a);
+const crownMats = [0x4f8a4a, 0x5f9a50, 0x3f7a48].map(lam), trunkMat = lam(0x6a4a32);
+function tree(x, z, delay) {
+  const g = new THREE.Group();
+  const tr = box(0.4, 1.2, 0.4, trunkMat); tr.position.y = 0.6; g.add(tr);
+  const cr = box(2.2, 1.8, 2.2, crownMats[Math.floor(hash(x + ':' + z) * 3)]); cr.position.y = 2; cr.castShadow = true; g.add(cr);
+  g.position.set(x + (hash('tx' + x + z) - 0.5), 0, z + (hash('tz' + x + z) - 0.5)); scene.add(g);
+  if (delay) { g.scale.setScalar(0.001); anims.push({t: -delay, dur: 0.6, f: k => g.scale.setScalar(Math.max(0.001, k))}); }
 }
 
 // ---------- дом: стены с окнами, крыша цвета района
@@ -239,7 +421,7 @@ function route(lt) {
   const D = L.D.get(lt.d), zN = -EMBZ, pts = [[ENTRY, zN]];
   const zh = lt.z - D.sz * (LOT / 2 - 0.2);                     // остановка — на улице, у дома
   if (D.bank === 'N') pts.push([lt.street, zN], [lt.street, zh]);
-  else { const xb = D.bridge ?? D.x0 + STREET / 2; pts.push([xb, zN], [xb, EMBZ], [lt.street, EMBZ], [lt.street, zh]); }
+  else { const xb = D.bridge ?? lt.street; pts.push([xb, zN], [xb, EMBZ], [lt.street, EMBZ], [lt.street, zh]); }
   return pts;
 }
 function sendTruck(lt) {
@@ -405,8 +587,7 @@ let T = 0;
 let PL = null;                                                   // разметка мест (по итоговой планировке)
 const facilities = {};                                           // построенное: rail, airport
 function places(L) {
-  let depthN = 0;
-  L.D.forEach(D => { if (D.bank === 'N') depthN = Math.max(depthN, D.br * BP); });
+  const depthN = L.depthN * BP;
   const railZ = -(EDGE + depthN + 12), ap = {x: L.width * 0.35, z: railZ - 34, len: 96};
   PL = {railZ, railX1: -260, railX2: L.width + 40, station: L.width * 0.45, ap};
   // горы: гряда на севере за аэропортом и на западе — неровные, с лесом у подножия, снегом на высоких, в голубой дымке
@@ -426,7 +607,17 @@ function places(L) {
   for (let x = -220; x < WORLD.oceanX - 40; x += 22 + hash('mx' + x) * 18)
     peak(x, railZ - 190 - hash('mz' + x) * 80, 14 + hash('mh' + x) * 30, 30 + hash('mw' + x) * 24, 'n' + x);
   for (let z = -80; z > railZ - 200; z -= 28) peak(-250 - hash('wx' + z) * 50, z, 12 + hash('wh' + z) * 22, 28, 'w' + z);
+  // великаны: выше нижних облаков — облака в них упираются и плывут назад; верхний ярус проходит над ними
+  const giants = Math.max(2, Math.round(L.width / 90));
+  for (let i = 0; i < giants; i++) {
+    const x = -120 + (WORLD.oceanX - 80 + 120) * (i + 0.5 + (hash('gx' + i) - 0.5) * 0.4) / giants, z = railZ - 215 - hash('gz' + i) * 40;
+    const h = 118 + hash('gh' + i) * 22, w = 78 + hash('gw' + i) * 20;
+    peak(x, z, h, w, 'g' + i); PEAKS.push({x, z, h, w});
+  }
 }
+const PEAKS = [];                                                  // высокие горы: облака об них отскакивают
+// ширина горы на высоте y (как строит peak: ярус k, ширина w*(1-k/n)^0.8+2)
+const peakR = (P, y) => y >= P.h ? 0 : (P.w * Math.pow(1 - y / P.h, 0.8) + 2) * 0.42;
 // вокзал и железная дорога вдоль реки за северными районами
 const railMat = lam(0x8a8f9c), sleeperMat = lam(0x5a4632);
 function buildRail(instant) {
@@ -551,6 +742,8 @@ const houses = new Map(), lastTouch = new Map(), sizes = new Map(), opened = new
 let wait = 0, building = null, instant = false;
 const camC = new THREE.Vector3(), camZ = {v: 0.02};
 let camTarget = {c: new THREE.Vector3(), half: 20};
+const TOP_DIR = new THREE.Vector3(0, 1, 0.22).normalize();         // финал: почти сверху, север — вверх кадра
+const camDir = CAM_DIR.clone(); let camDirT = CAM_DIR;
 
 function applyCommit(i) {
   const c = data.commits[i];
@@ -566,14 +759,20 @@ function applyCommit(i) {
     let delay = 0;
     if (!opened.has(lt.d)) {
       opened.add(lt.d);
-      if (D.bank === 'S') { newSouth = D; D.bridge = D.x0 + STREET / 2; }
+      if (D.bank === 'S') {
+        // мост — у ближайшего к реке квартала района; если рядом уже есть мост — по нему
+        const q = [...D.cells].sort((a, b) => a.gy - b.gy || a.cx - b.cx)[0], x = q.cx * BP + STREET / 2;
+        const near = bridges.find(br => Math.abs(br.x - x) < 45);
+        if (near) { D.bridge = near.x; D.ready = true; delay = openDistrict(D, instant); }
+        else { newSouth = D; D.bridge = x; }
+      }
       else delay = openDistrict(D, instant);
     }
-    const bk = lt.d + ':' + lt.bx + ':' + lt.by;
+    const bk = D.bank + ':' + lt.cx + ':' + lt.gy;
     if (!blocks.has(bk)) {
       blocks.add(bk);
-      if (D.bank === 'S' && !D.ready && !instant) (D.pending = D.pending || []).push([lt.bx, lt.by]);   // за рекой — после моста
-      else delay = Math.max(delay, openBlock(D, lt.bx, lt.by, instant));
+      if (D.bank === 'S' && !D.ready && !instant) (D.pending = D.pending || []).push([lt.cx, lt.gy]);   // за рекой — после моста
+      else delay = Math.max(delay, openBlock(D, lt.cx, lt.gy, instant));
     }
     let h = houses.get(p);
     if (!h) {
@@ -584,6 +783,11 @@ function applyCommit(i) {
   }
   for (const p of c.touched) lastTouch.set(p, i);
   checkGrowth(instant);
+  // последний коммит: пустые клетки плана — скверы, буквы дорисовываются целиком
+  if (i === data.commits.length - 1) L.cells.forEach(q => {
+    const bk = q.bank + ':' + q.cx + ':' + q.gy; if (blocks.has(bk)) return; blocks.add(bk);
+    openBlock(L.D.get(q.d) || {bank: q.bank, sz: q.bank === 'N' ? -1 : 1}, q.cx, q.gy, instant, true);
+  });
   if (newSouth) {
     building = startBridge(newSouth.bridge, instant); building.D = newSouth;
     if (instant) { openDistrict(newSouth, true); newSouth.ready = true; building = null; }
@@ -608,14 +812,29 @@ function caption(c, i) {
 }
 
 function frameTarget() {
-  const b = new THREE.Box3();
+  const b = new THREE.Box3(), all = [];
   houses.forEach(h => b.expandByPoint(h.position));
   bridges.forEach(br => { b.expandByPoint(new THREE.Vector3(br.x, 0, -EDGE)); b.expandByPoint(new THREE.Vector3(br.x, 0, EDGE)); });
   if (b.isEmpty()) b.expandByPoint(new THREE.Vector3(0, 0, -EDGE));
   b.expandByPoint(new THREE.Vector3(b.min.x, 0, RIVER / 4));       // вода в кадре
   if (facilities.rail) b.expandByPoint(new THREE.Vector3(PL.station, 0, PL.railZ - 14));
   if (facilities.airport) { b.expandByPoint(new THREE.Vector3(PL.ap.x - PL.ap.len / 2, 0, PL.ap.z - 6)); b.expandByPoint(new THREE.Vector3(PL.ap.x + PL.ap.len / 2, 0, PL.ap.z)); }
-  if (ci >= data.commits.length - 1) b.expandByPoint(new THREE.Vector3(WORLD.oceanX + 60, 0, 0));
+  const fin = ci >= data.commits.length - 1;
+  camDirT = fin ? TOP_DIR : CAM_DIR;
+  if (fin) {
+    // финал: весь генплан — слово — и устье с океаном; камера сверху
+    all.length = 0;
+    all.push(new THREE.Vector3(-STREET, 0, -(EDGE + L.depthN * BP)), new THREE.Vector3(L.width, 0, EDGE + L.depthS * BP), new THREE.Vector3(WORLD.oceanX + 25, 0, 0));
+    // кадр по экранным координатам вида сверху
+    const f = TOP_DIR.clone().negate(), R = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize(), U = new THREE.Vector3().crossVectors(R, f);
+    const pts = all;
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    pts.forEach(p => { const X = p.dot(R), Y = p.dot(U); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); });
+    const X = (x0 + x1) / 2, Y = (y0 + y1) / 2, det = R.x * U.z - R.z * U.x;   // точка земли с экранными (X, Y)
+    const c = new THREE.Vector3((X * U.z - Y * R.z) / det, 0, (R.x * Y - U.x * X) / det);
+    camTarget = {c, half: Math.max((x1 - x0) / 2 / (W / H), (y1 - y0) / 2) * 1.08 + 10};
+    return;
+  }
   const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
   camTarget = {c, half: Math.max(24, Math.max(s.x * 0.62, s.z * 1.05) * 0.75 + 12)};
 }
@@ -630,7 +849,7 @@ function step(dt) {
     if (building.t >= 3.2) {
       const D = building.D; building.done = true; building = null;
       openDistrict(D, false); D.ready = true;
-      for (const [bx, by] of D.pending || []) openBlock(D, bx, by, false);
+      for (const [cx, gy] of D.pending || []) openBlock(D, cx, gy, false);
       D.pending = [];
     }
   } else if (!paused) {
@@ -678,14 +897,17 @@ function step(dt) {
     if (houses.get(p).userData.delay <= 0) sendTruck(L.lot.get(p));
   }
   WORLD.waves.forEach((w, i) => { w.position.x -= dt * (6 + i % 5); if (w.position.x < WORLD.oceanX + 12) w.position.x += 300; });
+  WORLD.flow.forEach((f, i) => { f.position.x += dt * (5 + i % 4); if (f.position.x > WORLD.oceanX + 18) f.position.x -= 60; });
+  moveClouds(dt);
   const k = Math.min(1, dt * 1.2);
   camC.lerp(camTarget.c, k); camZ.v += (camTarget.half - camZ.v) * k;
+  camDir.lerp(camDirT, Math.min(1, dt * 0.5)).normalize();   // разворот к виду сверху — плавный, как взлёт
 }
 
 function draw() {
   const a = W / H, h = camZ.v;
   Object.assign(cam, {left: -h * a, right: h * a, top: h, bottom: -h}); cam.updateProjectionMatrix();
-  cam.position.copy(camC).addScaledVector(CAM_DIR, 800); cam.lookAt(camC);
+  cam.position.copy(camC).addScaledVector(camDir, 800); cam.lookAt(camC);
   sun.position.copy(camC).add(new THREE.Vector3(-160, 260, 120)); sun.target.position.copy(camC);
   renderer.autoClear = true; renderer.render(scene, cam);
   // слой у объектива — поверх, со своей глубиной; ночью силуэты темнеют
@@ -704,19 +926,19 @@ addEventListener('keydown', e => {
 });
 
 fetch(URL_).then(r => r.json()).then(d => {
-  data = d; L = layout(d); WORLD = world(L); places(L);
+  data = d; L = layout(d, Q.get('name') || d.title || d.project); WORLD = world(L); places(L);
   { const live = new Set(); for (const c of d.commits) { Object.keys(c.set).forEach(p => live.add(p)); c.del.forEach(p => live.delete(p)); MAXH = Math.max(MAXH, live.size); } }
   const at = Math.max(0, Math.min(d.commits.length - 1, +Q.get('at') || 0));
   instant = true;
   for (let i = 0; i < at; i++) { ci = i; applyCommit(i); }
   instant = false;
   houses.forEach(h => { h.userData.h = h.userData.hT; });
-  if (at === 0) openDistrict(L.D.values().next().value, false);   // с первого кадра — набережная
+  if (at === 0) openDistrict([...L.D.values()].find(D => D.bank === 'N') || L.D.values().next().value, false);   // с первого кадра — набережная
   night.v = night.t;
   frameTarget(); camC.copy(camTarget.c); camZ.v = camTarget.half;
   requestAnimationFrame(frame);
 });
-window.city = {facilities, seaBirds, get PL() { return PL; }, spawnPass, spawnFlock, passes, flocks, get ci() { return ci; }, houses, bridges, trucks, roads, night, get L() { return L; }, get data() { return data; }, step};
+window.city = {PEAKS, clouds, facilities, seaBirds, get PL() { return PL; }, spawnPass, spawnFlock, passes, flocks, get ci() { return ci; }, houses, bridges, trucks, roads, night, get L() { return L; }, get data() { return data; }, step};
 </script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 //!
 //!   clawd city --repo <путь> [--out timeline/out/city/<имя>.json]
 //!
-//! JSON: {project, commits: [{hash, t, subject, set: {путь: байт}, del: [путь], touched: [путь]}]}
+//! JSON: {project, title (имя репозитория на GitHub), commits: [{hash, t, subject, set: {путь: байт}, del: [путь], touched: [путь]}]}
 //! set — новые и изменившиеся по размеру файлы, del — удалённые, touched — все тронутые коммитом (для света в окнах).
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -73,5 +73,10 @@ fn build(repo: &str, name: &str) -> Result<Value, String> {
         commits.push(json!({"hash": &p[0][..7.min(p[0].len())], "t": p[1], "subject": p[2], "set": set, "del": del, "touched": touched}));
         prev = now;
     }
-    Ok(json!({"project": name, "commits": commits}))
+    // название для надписи в городе — как у репозитория на GitHub (там регистр живой: ZeroCAD), иначе — имя папки
+    let title = git(repo, &["remote", "get-url", "origin"]).ok()
+        .and_then(|u| u.trim().trim_end_matches('/').rsplit(['/', ':']).next().map(|s| s.trim_end_matches(".git").to_string()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| name.to_string());
+    Ok(json!({"project": name, "title": title, "commits": commits}))
 }
