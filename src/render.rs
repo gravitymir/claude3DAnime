@@ -2,7 +2,7 @@
 //!
 //!   clawd render scripts/demo.json [имя] [--fps 60] [--w 1280 --h 720] [--bg pcb|dark|green] [--glasses 0|1]
 //!                [--jelly 0.5] [--octo] [--term] [--commit b45a75c | --commit HEAD --repo путь] [--dur сек]
-//!                [--q ключ=значение ...] [--gpu] [--timeout сек]
+//!                [--q ключ=значение ...] [--gpu] [--timeout сек] [--page city.html]
 //!
 //! Поднимает сервер на свободном порту, открывает страницу в headless Chrome (свой временный профиль —
 //! обычный Chrome не трогается), ждёт recordings/<имя>.mp4 и закрывает браузер. Нужен ffmpeg.
@@ -34,6 +34,7 @@ pub fn main(args: &[String]) -> i32 {
         (String::new(), String::new(), None::<String>, String::new(), String::new(), String::new());
     let (mut octo, mut term, mut gpu, mut timeout) = (false, false, false, 900.0f64);
     let mut extra: Vec<(String, String)> = vec![];
+    let mut page = "index.html".to_string();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().unwrap_or_default();
@@ -50,6 +51,7 @@ pub fn main(args: &[String]) -> i32 {
             "--commit" => commit = val(),
             "--dur" => dur = val(),
             "--gpu" => gpu = true,
+            "--page" => page = val(),
             "--repo" => repo = val(),
             "--q" => {
                 let kv = val();
@@ -115,7 +117,7 @@ pub fn main(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let url = format!("http://127.0.0.1:{port}/index.html?{}", q.join("&"));
+    let url = format!("http://127.0.0.1:{port}/{page}?{}", q.join("&"));
     let Some(exe) = CHROMES.iter().find(|p| Path::new(p).exists()) else {
         eprintln!("не нашёл Chrome/Edge");
         return 1;

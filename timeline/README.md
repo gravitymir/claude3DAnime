@@ -147,6 +147,19 @@ cargo run --release -- render - drain_watcher_galv_15min_1080p --fps 60 --w 1920
 Всё, что каждый кадр следует за героями (трубочка коктейля, радуга, мигалка, хэш, пламя), обновляется через
 `sceneRAF` прямо перед отрисовкой, а не `requestAnimationFrame` — иначе в покадровом рендере оно отстаёт рывками.
 
+### Ролик города (city.html)
+
+Сначала данные города — `cargo run --release -- city --repo C:\Users\gravi\Documents\rust\zerocad`, потом:
+
+```powershell
+cargo run --release -- render - gravicad_city_1080p --page city.html --w 1920 --h 1080 --fps 60 --gpu --timeout 10800 --q city=timeline/out/city/zerocad.json --q name=GraviCAD
+```
+
+- `--page city.html` — снимать город, а не плату; `--q name=` — слово генплана (иначе имя репозитория с GitHub);
+- лента идёт до последнего коммита сама, потом ещё `&tail=12` секунд — взлёт камеры над названием;
+- `--q speed=2` — коммиты вдвое чаще; `--q at=N` — начать с N-го коммита; `--dur` — обрезать;
+- верхняя строка и плашка коммита рисуются прямо в кадр.
+
 ## Откуда что
 
 | Источник | Что даёт |
