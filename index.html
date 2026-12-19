@@ -2333,7 +2333,7 @@ function step(dt) {
   }
   if (cam.zoom !== camAuto * camUser * CAM_K) {
     cam.zoom = camAuto * camUser * CAM_K; cam.updateProjectionMatrix();
-    try { for (const h of [TL.hud, TL.top]) if (h) { h.mesh.scale.setScalar(1 / cam.zoom); h.mesh.position.y = h.y0 / cam.zoom; } } catch (e) {}   // TL объявлен ниже — до старта ленты его ещё нет
+    try { for (const h of [TL.hud, TL.top, TL.cred]) if (h) { h.mesh.scale.setScalar(1 / cam.zoom); h.mesh.position.y = h.y0 / cam.zoom; } } catch (e) {}   // TL объявлен ниже — до старта ленты его ещё нет
   }
   // камера ортогональная: отодвигаем её далеко по тому же направлению — картинка та же, но высокие облака и кресло
   // не попадают за ближнюю плоскость отсечения (иначе спинка кресла «просвечивала»)
@@ -2757,6 +2757,35 @@ function tlStamina(ms) {
   }
   return [1 - TL.stSum(ms - 5 * 3600e3, ms) / TL.stLim[0], 1 - TL.stSum(weekStart(ms) - 1, ms) / TL.stLim[1]].map(v => Math.max(0, Math.min(1, v)));
 }
+// ---------- статистика Claude (поле stats таймлайна, clawd stats): токены и стрик на момент истории.
+// stats — по всем проектам, по дням; внутри дня токены набегают по мере событий этого проекта (или по часам, если событий нет)
+const dayKey = ms => { const d = new Date(ms), p2 = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); };
+function tlStatsPrep() {
+  const S = TL.data && TL.data.stats; if (!S || !S.daily || !S.daily.length) return null;
+  if (!TL.sp) {
+    const days = S.daily.map(d => d.date), cum = []; let c = 0;
+    for (const d of S.daily) { cum.push(c); c += d.tokens || 0; }
+    const byDay = {}; for (const e of TL.data.events || []) { const t = +new Date(e.t); (byDay[dayKey(t)] = byDay[dayKey(t)] || []).push(t); }
+    const streak = []; let run = 0, prev = null;                 // стрик на конец каждого дня
+    for (const d of S.daily) { const on = (d.messages || d.tokens) > 0, dt = prev ? (new Date(d.date) - new Date(prev)) / 864e5 : 1;
+      run = on ? (Math.round(dt) === 1 ? run + 1 : 1) : 0; streak.push(run); prev = d.date; }
+    TL.sp = {S, days, cum, byDay, streak};
+  }
+  return TL.sp;
+}
+function tlStatsAt(ms) {
+  const P = tlStatsPrep(); if (!P) return null;
+  const k = dayKey(ms); let lo = -1, hi = P.days.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (P.days[m] <= k) lo = m; else hi = m - 1; }
+  if (lo < 0) return {tok: 0, streak: 0};
+  const d = P.S.daily[lo];
+  if (P.days[lo] !== k) return {tok: P.cum[lo] + (d.tokens || 0), streak: 0};
+  const ev = P.byDay[k]; let f;
+  if (ev && ev.length) { let n = 0; for (const t of ev) if (t <= ms) n++; f = n / ev.length; }
+  else { const d0 = new Date(ms); d0.setHours(0, 0, 0, 0); f = (ms - d0) / 864e5; }
+  return {tok: P.cum[lo] + f * (d.tokens || 0), streak: P.streak[lo]};
+}
+const fmtTok = v => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(Math.round(v));
 function tlTop() {
   if (!TL.clock) return;
   if (!TL.top) {
@@ -2782,6 +2811,14 @@ function tlTop() {
       for (let k = 0; k < N; k++) { g.fillStyle = k < Math.round(v * N) ? col : '#2a2f4a'; g.fillRect(x + k * (sw + 3 * s), y, sw, sh); }
       x += N * (sw + 3 * s) + 36 * s;
     });
+  }
+  const st = Q.get('stats') !== '0' && tlStatsAt(TL.clock);
+  if (st) {                                                   // токены Claude набегают по ходу истории, рядом — стрик дней подряд
+    TL.tokShow = TL.tokShow == null || TL.ff ? st.tok : TL.tokShow + (st.tok - TL.tokShow) * 0.35;
+    g.font = `bold ${fs * 0.8}px ui-monospace, monospace`;
+    label('TOK', '#9aa3c7'); label(fmtTok(TL.tokShow), '#7fd3ff');
+    if (st.streak > 1) { x += 8 * s; label('DAY', '#9aa3c7'); label(String(st.streak), '#ffb25b'); }
+    g.font = `bold ${fs}px ui-monospace, monospace`;
   }
   g.textAlign = 'right'; g.fillStyle = TL.ff ? '#ffd36e' : '#eef0fa';
   text((TL.ff ? '>> ' : '') + tlStamp(new Date(TL.clock)), cv.width - pad);
@@ -2912,6 +2949,70 @@ async function playTimeline() {
   }
   TL.roaming = false; TL.ended = true;
   if (chars.clawd && BOARD.grid) tlPerch(chars.clawd);   // всё сделано — на облачко
+  if (Q.get('credits') !== '0') await tlCredits(+Q.get('credits') || 10);
+}
+// ---------- финальные титры: тепловая карта дней Claude (как во вкладке Stats) и итоги; дни этого проекта обведены.
+// &credits=0 — без титров, &credits=15 — держать 15 с
+async function tlCredits(sec) {
+  const P = tlStatsPrep(); if (!P) return;
+  const S = P.S, cv = document.createElement('canvas'); cv.width = 1600; cv.height = 900;
+  const g = cv.getContext('2d'), F = 'ui-monospace, monospace';
+  g.fillStyle = 'rgba(8,10,24,.96)'; g.beginPath(); g.roundRect ? g.roundRect(40, 40, 1520, 820, 28) : g.rect(40, 40, 1520, 820); g.fill();
+  g.strokeStyle = '#2a2f4a'; g.lineWidth = 3; g.stroke();
+  g.textBaseline = 'top'; g.fillStyle = '#eef0fa'; g.font = `bold 56px ${F}`;
+  g.fillText((TL.data.project || 'project') + ' · Claude', 100, 90);
+  g.fillStyle = '#9aa3c7'; g.font = `30px ${F}`;
+  g.fillText(S.firstDay + ' — ' + P.days[P.days.length - 1] + '  ·  ' + S.activeDays + ' / ' + S.spanDays + ' active days', 100, 162);
+  // сетка: столбцы — недели (с понедельника), строки — дни недели
+  const d0 = new Date(P.days[0]); const wd0 = (d0.getDay() + 6) % 7;
+  const max = Math.max(...S.daily.map(d => d.tokens || 0)), cell = 38, gap = 6, X0 = 150, Y0 = 250;
+  const nW = Math.ceil((wd0 + (new Date(P.days[P.days.length - 1]) - d0) / 864e5 + 1) / 7);
+  const sz = Math.min(cell, (1500 - X0) / nW - gap);
+  const proj = new Set(Object.keys(P.byDay));
+  const shades = ['#1c2140', '#1f4d3a', '#2e7d4f', '#4cb86a', '#8ef59b'];
+  const cells = [];
+  const nDays = Math.round((new Date(P.days[P.days.length - 1]) - d0) / 864e5) + 1;   // пустые дни — тёмные клетки
+  for (let j = 0; j < nDays; j++) { const i = j + wd0; g.fillStyle = shades[0];
+    g.fillRect(X0 + Math.floor(i / 7) * (sz + gap), Y0 + (i % 7) * (sz + gap), sz, sz); }
+  g.fillStyle = '#6b7396'; g.font = `18px ${F}`;
+  for (let j = 0, pm = -1; j < nDays; j++) { const dd = new Date(+d0 + j * 864e5);       // месяцы над сеткой
+    if (dd.getMonth() !== pm && dd.getDate() <= 7) { pm = dd.getMonth();
+      g.fillText(['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][pm], X0 + Math.floor((j + wd0) / 7) * (sz + gap), Y0 - 28); } }
+  S.daily.forEach(d => {
+    const i = Math.round((new Date(d.date) - d0) / 864e5) + wd0, cx = X0 + Math.floor(i / 7) * (sz + gap), cy = Y0 + (i % 7) * (sz + gap);
+    const v = (d.tokens || 0) / max, lv = !d.tokens ? 0 : v < 0.08 ? 1 : v < 0.25 ? 2 : v < 0.55 ? 3 : 4;
+    cells.push({cx, cy, lv, proj: proj.has(d.date)});
+  });
+  ['MON', '', 'WED', '', 'FRI', '', 'SUN'].forEach((t, i) => { g.fillStyle = '#6b7396'; g.font = `18px ${F}`; g.textAlign = 'right'; g.fillText(t, X0 - 12, Y0 + i * (sz + gap) + 2); });
+  g.textAlign = 'left';
+  // итоги
+  const rows = [['TOKENS', fmtTok(S.totalTokens)], ['SESSIONS', String(S.sessions)], ['LONGEST STREAK', S.longestStreak + ' days'],
+    ['MOST ACTIVE', S.mostActiveDay], ['FAVORITE', String(S.favoriteModel || '').replace(/^claude-/, '')],
+    ['IN / OUT', fmtTok(S.tokens.inputTokens) + ' / ' + fmtTok(S.tokens.outputTokens)]];
+  const Y1 = Y0 + 7 * (sz + gap) + 50;
+  rows.forEach(([k, v], i) => { const cx = 100 + (i % 3) * 470, cy = Y1 + Math.floor(i / 3) * 110;
+    g.fillStyle = '#9aa3c7'; g.font = `24px ${F}`; g.fillText(k, cx, cy);
+    g.fillStyle = '#eef0fa'; g.font = `bold 42px ${F}`; g.fillText(v, cx, cy + 34); });
+  g.fillStyle = '#6b7396'; g.font = `20px ${F}`;
+  g.fillText('▢ outlined — days of ' + (TL.data.project || 'this project'), 100, Math.min(820, Y1 + 220));
+  const base = g.getImageData(0, 0, cv.width, cv.height);
+  const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding;
+  const w = VIEW * 0.86, h = w * cv.height / cv.width;
+  const mat = new THREE.MeshBasicMaterial({map: tex, transparent: true, opacity: 0, depthTest: false, depthWrite: false});
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.renderOrder = 998; m.position.set(0, -VIEW * 0.02, -3); cam.add(m); scene.add(cam); TL.cred = {mesh: m, y0: m.position.y};
+  const paint = q => {                                         // клетки загораются по порядку дней
+    g.putImageData(base, 0, 0); const n = Math.round(cells.length * q);
+    for (let i = 0; i < cells.length; i++) { const c = cells[i];
+      g.fillStyle = shades[i < n ? c.lv : 0]; g.fillRect(c.cx, c.cy, sz, sz);
+      if (c.proj && i < n) { g.strokeStyle = '#ffd36e'; g.lineWidth = 2.5; g.strokeRect(c.cx - 1.5, c.cy - 1.5, sz + 3, sz + 3); } }
+    tex.needsUpdate = true;
+  };
+  paint(0);
+  await tween(0.8, q => { mat.opacity = q; });
+  await tween(Math.min(4, sec * 0.4), q => paint(q), ease.inOut);
+  await wait(Math.max(1, sec - 0.8 - Math.min(4, sec * 0.4) - 0.8));
+  await tween(0.8, q => { mat.opacity = 1 - q; });
+  cam.remove(m); TL.cred = null; tex.dispose(); mat.dispose();
 }
 
 // ---------- небо: осьминожек на облаке и Мозг летают вокруг платы (лента с платой; &sky=0 — выключить)
