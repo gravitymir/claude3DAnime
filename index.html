@@ -3008,11 +3008,12 @@ async function tlCredits(sec) {
     tex.needsUpdate = true;
   };
   paint(0);
+  const hud = TL.hud && TL.hud.mesh; if (hud) hud.visible = false;   // нижняя подпись события закрывала итоги
   await tween(0.8, q => { mat.opacity = q; });
   await tween(Math.min(4, sec * 0.4), q => paint(q), ease.inOut);
   await wait(Math.max(1, sec - 0.8 - Math.min(4, sec * 0.4) - 0.8));
   await tween(0.8, q => { mat.opacity = 1 - q; });
-  cam.remove(m); TL.cred = null; tex.dispose(); mat.dispose();
+  cam.remove(m); TL.cred = null; if (hud) hud.visible = true; tex.dispose(); mat.dispose();
 }
 
 // ---------- небо: осьминожек на облаке и Мозг летают вокруг платы (лента с платой; &sky=0 — выключить)

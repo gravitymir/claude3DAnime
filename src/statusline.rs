@@ -108,6 +108,13 @@ pub fn poll() -> Result<Value, String> {
         return Err("claude потратил тёрн на /usage — опрос выключен, проверь вызов".into());
     }
     let r = j["result"].as_str().unwrap_or("");
+    // CLI без входа в подписку: логин истёк (is_error, «Failed to authenticate») или его нет — тогда /usage отдаёт только стоимость сеанса
+    if r.contains("Failed to authenticate") || r.contains("Not logged in") {
+        return Err("Claude Code CLI не вошёл в аккаунт (логин истёк) — в терминале: claude auth login".into());
+    }
+    if j["is_error"].as_bool() == Some(true) {
+        return Err(format!("claude -p /usage вернул ошибку: {}", r.chars().take(200).collect::<String>()));
+    }
     let now = now_secs() as i64;
     let line = |label: &str| -> (Value, Value) {
         let re = regex::Regex::new(&format!(r"{}: ([\d.]+)% used[^\n]*?resets ([^(\n]+?)\s*\(([^)]+)\)", regex::escape(label))).unwrap();
@@ -119,7 +126,8 @@ pub fn poll() -> Result<Value, String> {
     };
     let ((h5, r5), (wk, rw), (fb, rf)) = (line("Current session"), line("Current week (all models)"), line("Current week (Fable)"));
     if h5.is_null() && wk.is_null() {
-        return Err(format!("в ответе /usage нет процентов: {}", r.chars().take(200).collect::<String>()));
+        let hint = if r.contains("Estimated cost") { " (похоже, CLI не вошёл в подписку: проверь claude auth status, вход — claude auth login)" } else { "" };
+        return Err(format!("в ответе /usage нет процентов{hint}: {}", r.chars().take(200).collect::<String>()));
     }
     let act = |span: &str| -> (Value, Value) {
         let re = regex::Regex::new(&format!(r"{} · (\d+) requests · (\d+) sessions", regex::escape(span))).unwrap();
