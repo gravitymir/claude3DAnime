@@ -33,8 +33,39 @@
   #vcube.matrix canvas { filter: drop-shadow(0 0 5px #3cff7899); }
   #vcube.matrix button { background: rgba(0,10,4,.88); color: #3cff78; border-color: #3cff7866; box-shadow: 0 0 6px #3cff7844; }
   #vcube.matrix button:hover { color: #d8ffe0; border-color: #3cff78; box-shadow: 0 0 10px #3cff78; }
-  #stylebar { position: fixed; right: 40px; top: 335px; z-index: 6; font: 13px system-ui, sans-serif; }
-  #stylebar .sb { background: rgba(22,27,34,.9); color: #e6edf3; border: 1px solid #58a6ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+  /* ширина — как у куба вида вместе с кнопками по бокам: 120 + 2×34, правый край — как у кнопок справа */
+  #stylebar { position: fixed; right: 18px; top: 335px; width: 188px; z-index: 6; font: 13px system-ui, sans-serif; }
+  #stylebar .sb { width: 100%; background: rgba(22,27,34,.9); color: #e6edf3; border: 1px solid #58a6ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+  /* цвета — как у кнопок куба в этом стиле */
+  #stylebar.cyber .sb { background: rgba(26,8,48,.9); color: #5fe8ff; border-color: #ff3ccd; box-shadow: 0 0 8px #ff3ccd66; }
+  #stylebar.galv .sb { background: linear-gradient(135deg, #e9edf2, #9aa1aa); color: #2c3036; border-color: #6c727b; }
+  #stylebar.xray .sb { background: rgba(20,24,30,.75); color: #dfeaf5; border-color: #8f99a4aa; }
+  #stylebar.station .sb { background: linear-gradient(135deg, #8d9299, #4c5057); color: #ffe8a5; border-color: #2c2f34; }
+  #stylebar.matrix .sb { background: rgba(0,10,4,.9); color: #3cff78; border-color: #3cff7899; box-shadow: 0 0 8px #3cff7844; }
+  #stylebar.xray .menu { background: #12161c; border-color: #8f99a466; }
+  /* пульт ленты — под кнопкой стиля, той же ширины; кнопки — как у куба вида */
+  #player { position: fixed; right: 18px; top: 380px; width: 188px; z-index: 5; font: 12px system-ui, sans-serif; color: #9aa4b2; user-select: none; }
+  #player .row { display: flex; gap: 6px; }
+  #player button { flex: 1; height: 28px; padding: 0; background: rgba(22,27,34,.85); color: #9aa4b2; border: 1px solid #30363d; border-radius: 6px; cursor: pointer; font: 14px system-ui, sans-serif; }
+  #player button.sp { flex: 1.3; font-weight: 700; font-size: 13px; }
+  #player button:hover { color: #58a6ff; border-color: #58a6ff; }
+  #player .bar { position: relative; height: 10px; margin-top: 10px; background: rgba(22,27,34,.85); border: 1px solid #30363d; border-radius: 5px; cursor: pointer; }
+  #player .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #58a6ff; border-radius: 5px; opacity: .7; }
+  #player .knob { position: absolute; top: -4px; width: 4px; height: 16px; margin-left: -2px; background: #e6edf3; border-radius: 2px; }
+  #player .dates { display: flex; justify-content: space-between; margin-top: 4px; }
+  #player .dates b { color: #e6edf3; }
+  #player.cyber button, #player.cyber .bar { background: rgba(26,8,48,.85); color: #5fe8ff; border-color: #ff3ccd88; box-shadow: 0 0 6px #ff3ccd55; }
+  #player.cyber .fill { background: #ff3ccd; } #player.cyber .knob { background: #5fe8ff; } #player.cyber .dates b { color: #ff3ccd; }
+  #player.galv button, #player.galv .bar { background: linear-gradient(135deg, #e9edf2, #9aa1aa); color: #2c3036; border-color: #6c727b; }
+  #player.galv .fill { background: #e6b84a; } #player.galv .knob { background: #2c3036; } #player.galv .dates b { color: #e6b84a; }
+  #player.xray button, #player.xray .bar { background: rgba(20,24,30,.7); color: #dfeaf5; border-color: #8f99a466; }
+  #player.xray .fill { background: #8f99a4; } #player.xray .knob { background: #eef4fa; } #player.xray .dates b { color: #eef4fa; }
+  #player.station button, #player.station .bar { background: linear-gradient(135deg, #8d9299, #4c5057); color: #ffe8a5; border-color: #2c2f34; }
+  #player.station .fill { background: #ffd27a; } #player.station .knob { background: #fff4d8; } #player.station .dates b { color: #ffd27a; }
+  #player.matrix button, #player.matrix .bar { background: rgba(0,10,4,.88); color: #3cff78; border-color: #3cff7866; box-shadow: 0 0 6px #3cff7844; }
+  #player.matrix .fill { background: #1f8a44; } #player.matrix .knob { background: #3cff78; } #player.matrix .dates b, #player.matrix .dates { color: #3cff78; }
+  #stylebar.xray .menu button { background: #1a1f26; color: #dfeaf5; }
+  #stylebar.xray .menu button.sel { border-color: #dfeaf5; box-shadow: 0 0 8px #dfeaf544; }
   #stylebar .menu { position: absolute; right: 0; top: 38px; width: 300px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 6px; }
   #stylebar .menu button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 10px; background: #1c2129; color: #e6edf3;
     border: 1px solid #30363d; border-radius: 8px; cursor: pointer; font: inherit; }
@@ -217,13 +248,17 @@ viewCube(Q.get('style') || 'galv');
   const NAMES = [['kicad', '🟩 Оригинал', 'зелёная плата и цвета деталей, как в 3D-виде KiCad'], ['cyber', '🌆 Киберпанк', 'фиолетовый текстолит, неоновые дорожки, светящиеся отверстия'],
     ['galv', '🔩 Гальваника', 'оцинкованная сталь, никелевые дорожки, золотые площадки; детали в меди, латуни, хроме'], ['xray', '🩻 Рентген', 'серые тона, медь обеих сторон насквозь, детали полупрозрачные'],
     ['station', '🛰 Станция', 'серая обшивка космической станции, окна светятся тёплым; вокруг космос'], ['matrix', '🟩 Матрица', 'чёрная плата, зелёный люминофор; вокруг дождь символов и белые кролики']];
-  const cur = (Q.get('style') || 'galv').toLowerCase(), bar = document.createElement('div'); bar.id = 'stylebar';
+  const cur = (Q.get('style') || 'galv').toLowerCase(), bar = document.createElement('div'); bar.id = 'stylebar'; bar.className = cur;
   bar.innerHTML = `<button class="sb">🎨 ${(NAMES.find(n => n[0] === cur) || NAMES[2])[1].replace(/^\S+\s/, '')} ▾</button><div class="menu" hidden>` +
     NAMES.map(([k, t, d]) => `<button data-style="${k}" class="${k === cur ? 'sel' : ''}">${t}<small>${d}</small></button>`).join('') + '</div>';
   document.body.appendChild(bar);
   const menu = bar.querySelector('.menu');
   bar.querySelector('.sb').onclick = () => { menu.hidden = !menu.hidden; };
-  menu.onclick = e => { const b = e.target.closest('[data-style]'); if (!b) return; const u = new URL(location.href); u.searchParams.set('style', b.dataset.style); location.href = u.href; };
+  menu.onclick = e => { const b = e.target.closest('[data-style]'); if (!b) return; const u = new URL(location.href); u.searchParams.set('style', b.dataset.style);
+    // в ленте — с той же минуты, с той же скоростью; на паузе — снова на паузу
+    if (typeof TL !== 'undefined' && TL.clock) { u.searchParams.set('tlfrom', new Date(TL.clock).toISOString().slice(0, 16)); u.searchParams.set('tlempty', '0');
+      u.searchParams.set('speed', String(SPEED)); if (PAUSED) u.searchParams.set('paused', '1'); else u.searchParams.delete('paused'); }
+    location.href = u.href; };
 }
 const hemi = new THREE.HemisphereLight(0xffffff, 0x2a2440, 0.75); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 0.55);
@@ -290,6 +325,7 @@ function fetchBoard(url) {
     if (!THREE.RoomEnvironment) await loadScript(CDN + 'environments/RoomEnvironment.js');
     const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().load(url, res, undefined, rej));
     const g = gltf.scene;
+    if (/\/boards-xray\//.test(url) && Q.get('xmark') !== '0') await xrayMarkings(g, url.replace('/boards-xray/', '/boards/'));
     g.scale.setScalar(1000 / 1.225 * WORLD); g.updateMatrixWorld(true);   // WORLD: плата — большой уровень, герои размером с деталь
     g.traverse(o => { if (o.isLight) o.intensity *= 0.02; });   // свет шпилей в r128 без physicallyCorrectLights слишком яркий
     g.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => {     // KHR_materials_emissive_strength: r128 его не читает — антенна, светодиоды, отверстия гасли
@@ -297,6 +333,67 @@ function fetchBoard(url) {
       if (k && m.emissive) m.emissiveIntensity = k.emissiveStrength; }); });
     return g;
   })();
+}
+// рентген: kroute не кладёт в плату надписи на чипах (U1-marking…) — берём их из той же версии в гальванике
+// и кладём бледными, как проступающую маркировку; &xmark=0 — без надписей, &xmark=0.6 — непрозрачность
+async function xrayMarkings(g, galvUrl) {
+  let src; try { src = (await new Promise((res, rej) => new THREE.GLTFLoader().load(galvUrl, res, undefined, rej))).scene; } catch (e) { return; }
+  src.updateMatrixWorld(true); g.updateMatrixWorld(true);
+  const op = +(Q.get('xmark') || 0.6), byName = {}; g.traverse(o => { if (o.name) byName[o.name] = o; });
+  const marks = []; src.traverse(o => { if (/-marking$/.test(o.name || '') && !byName[o.name]) marks.push(o); });
+  for (const mk of marks) {
+    const parent = g;                                  // корпуса чипов в рентгене скрыты — надпись вешаем прямо на плату
+    const c = mk.clone(true);
+    // та же мировая поза: из мира гальваники — в систему нового родителя
+    const m = new THREE.Matrix4().copy(parent.matrixWorld).invert().multiply(mk.matrixWorld);
+    m.decompose(c.position, c.quaternion, c.scale);
+    c.traverse(o => { if (!o.isMesh) return; const map = o.material && o.material.map; o.userData.mx = 1;
+      o.material = new THREE.MeshBasicMaterial({map, color: 0xcfdcea, transparent: true, opacity: op, alphaTest: 0.5, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}); o.renderOrder = 2; o.raycast = () => {}; });
+    c.userData.mx = 1; c.userData.xmark = 1; parent.add(c);
+  }
+}
+// киберпанк: светодиоды платы горят — линза светится (bloom подхватывает), вокруг ореол; RGB-светодиоды
+// медленно перебирают цвета. &ledglow=0 — как было
+function ledGlow() {
+  for (const h of BOARD.leds || []) scene.remove(h.halo);
+  BOARD.leds = [];
+  if (STYLE !== 'cyber' || Q.get('ledglow') === '0') return;
+  if (!ledGlow.tex) { const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d');
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.55)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); ledGlow.tex = new THREE.CanvasTexture(cv); }
+  BOARD.g.updateMatrixWorld(true);
+  for (const [ref, p] of Object.entries(BOARD.parts)) {
+    if (!/^D\d/.test(ref)) continue;
+    p.o.traverse(m => {
+      if (!m.isMesh || !/led/i.test(m.name) || !m.material.emissive || m.material.emissive.getHex() === 0) return;
+      const mat = m.material = m.material.clone(); mat.emissiveIntensity = 3.5;
+      const c = new THREE.Box3().setFromObject(m).getCenter(V3());
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({map: ledGlow.tex, color: mat.emissive.clone(), transparent: true, opacity: 0.85,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false}));
+      halo.position.copy(c).y += 0.6; halo.scale.setScalar(12); halo.renderOrder = 3; halo.raycast = () => {}; scene.add(halo);
+      BOARD.leds.push({part: p.o, mat, halo, rgb: /rgb/i.test(m.name), base: mat.emissive.clone(), ph: BOARD.leds.length * 0.5});
+    });
+  }
+}
+// украшения, которым пауза не указ: лучи солнца крутятся, светодиоды дышат и перебирают цвета.
+// Свои часы RT: идут в step() и на паузе (frame) — плата и герои при этом стоят
+let RT = 0;
+function decorStep(dt) {
+  RT += dt;
+  if (typeof DAY !== 'undefined' && DAY.rays) DAY.rays.rotation.z += dt * (typeof TL !== 'undefined' && TL.ff ? 3 : 0.4);
+  ledStep();
+}
+function ledStep() {
+  const t = RT;
+  for (const L of BOARD.leds || []) {
+    const k = 0.85 + 0.15 * Math.sin(t * 2.2 + L.ph * 6);         // лёгкое дыхание
+    if (L.rgb) { L.mat.emissive.setHSL((t * 0.06 + L.ph) % 1, 1, 0.55); L.mat.color.copy(L.mat.emissive); }
+    L.halo.visible = L.part.visible;                               // деталь ещё не поставили (стройка) — ореола нет
+    L.halo.material.color.copy(L.mat.emissive); L.halo.material.opacity = 0.85 * k; L.mat.emissiveIntensity = 3.5 * k;
+  }
+  const R = typeof DAY !== 'undefined' && DAY.rays && DAY.rays.userData.neon;   // киберпанк: цвета лучей солнца бегут по кругу
+  if (R) { const sh = Math.floor(t * 2); DAY.rays.children.forEach((b, i) => b.material.color.setHex(R[(i + sh) % R.length])); }
 }
 async function loadBoard(url) {
   const g = await fetchBoard(url);
@@ -312,7 +409,7 @@ async function loadBoard(url) {
   }
   let outline = null;
   for (const o of g.children) {
-    const name = o.name || '';
+    const name = o.name || ''; if (o.userData.xmark) continue;    // надписи рентгена — не детали
     if (name === 'board') { outline = new THREE.Box3().setFromObject(o); continue; }
     if (name === 'Clawd' || name === 'Octo') {
       o.visible = false; BOARD.spots[name.toLowerCase()] = o.getWorldPosition(V3()); continue;
@@ -324,6 +421,7 @@ async function loadBoard(url) {
   }
   buildGrid(outline);
   applyBg();
+  ledGlow();
 }
 
 // сетка улиц: hr — высота крыши под точкой; cost — цена клетки для поиска пути (Infinity — нельзя)
@@ -891,7 +989,7 @@ const HERO_LOOKS = {
     brain: (c, o, m) => mxInEyes(c, o) ? [null, null] : [mxMat(m, 'x-b0', () => new THREE.MeshBasicMaterial({visible: false})), null],
     clawd: (c, o, m) => mxInEyes(c, o) ? [mxBasic(m, 0xeef5ff, 'x-ce'), null] : [mxGlass(m, 0xa8b2bc, 'x-c', 0.22), 0xdfeaf5],
     prop: (o, m) => [mxGlass(m, 0x9aa4ae, 'x-p', 0.28), 0xcfdbe8],
-    extra: c => { if (c.kind === 'clawd') xraySkeleton(c); },
+    extra: c => { if (c.kind === 'clawd') xraySkeleton(c); if (c.kind === 'brain' && Q.get('brainedge') !== '0') xrayBrainEdges(c); },
   },
   // станция: обшивка — матовые панели с тёмными швами; глаза светятся тёплым, как окна станции;
   // Клод в сигнальном красном, Мозг — светлый корпус, осьминожек — тёмно-серый
@@ -951,6 +1049,28 @@ function morpheus(c) {
   }
   const br = box(1.0, 0.1, 0.08, rimM); br.position.set(0, 0.1, 0.04); GL.add(br);
   GL.traverse(o => { o.userData.mx = 1; }); G.traverse(o => { o.userData.mx = 1; });
+}
+// рентген: тело Мозга невидимо, но проступает бледным каркасом — только длинные рёбра полушарий, ручек и ножек
+// (короткие, по 0,6 у каждого ряда вокселей, не рисуются), а на извилинах — все рёбра, и короткие тоже.
+// &brainedge=0 — как раньше, одни глаза; &brainedge=0.3 — прозрачность каркаса (по умолчанию 0,3)
+function xrayBrainEdges(c) {
+  const op = +(Q.get('brainedge') || 0.3), mat = new THREE.LineBasicMaterial({color: 0xdfeaf5, transparent: true, opacity: op, depthWrite: false});
+  const eyes = new Set(); for (const e of c.mxEyes || []) e.traverse(o => eyes.add(o));
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (const root of [c.bodyG, c.squash]) root.traverse(o => {
+    if (!o.isMesh || eyes.has(o) || o.userData.xe) return; const p = o.geometry && o.geometry.parameters;
+    if (!p || p.depth === undefined) return;                          // плоские детали лица — без каркаса
+    o.userData.xe = 1;
+    const fold = Math.min(p.width, p.height, p.depth) < 0.3;           // валик-извилина: тонкий
+    const src = new THREE.EdgesGeometry(o.geometry, 30).attributes.position.array, out = [];
+    for (let i = 0; i < src.length; i += 6) {
+      a.fromArray(src, i); b.fromArray(src, i + 3);
+      if (fold || a.distanceTo(b) > 1.2) out.push(...src.slice(i, i + 6));
+    }
+    if (!out.length) return;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    const l = new THREE.LineSegments(g, mat); l.userData.mx = 1; l.raycast = () => {}; o.add(l);
+  });
 }
 function xraySkeleton(c) {
   const m = new THREE.MeshLambertMaterial({color: 0xf4f0e4, emissive: 0xfff8e8, emissiveIntensity: 0.35});
@@ -1189,6 +1309,90 @@ function v3workshop(THREE) {
 }
 // The X-ray look: a lightbox wall of films - faint sheets with ghosts of
 // circuits on them, millimetre scales, side markers, a fine film grid.
+// Рентген (свой мир вместо светового стола kroute): вокруг платы — техника, просвеченная насквозь:
+// клавиатуры, мыши, мониторы, системные блоки, серверные стойки, ноутбуки, принтеры, сканеры,
+// платёжные и кассовые терминалы, счёты. У каждой видны корпус и «кости» — платы, вентиляторы, ролики.
+// Камера смотрит сверху, поэтому главное лежит в полосе 0,56–0,9 высоты (под платой); по горизонту — стойки и мониторы.
+function v3xworld(THREE) {
+  return v3sky(THREE, "#06090d", (g, W, H, rnd, wrapX) => {
+    const HZ = H * 0.5, L = a => `rgba(214,230,246,${a})`;
+    const sky = g.createLinearGradient(0, 0, 0, HZ); sky.addColorStop(0, "rgba(40,52,66,0)"); sky.addColorStop(1, "rgba(70,92,116,0.3)");
+    g.fillStyle = sky; g.fillRect(0, 0, W, HZ);
+    for (let y = 0; y < H; y += 6) { g.fillStyle = L(0.015); g.fillRect(0, y, W, 1); }
+    for (let y = HZ; y < H; y += 32) { g.fillStyle = L((y - HZ) % 160 ? 0.025 : 0.06); g.fillRect(0, y, W, 1); }
+    for (let x = 0; x < W; x += 32) { g.fillStyle = L(x % 160 ? 0.025 : 0.06); g.fillRect(x, HZ, 1, H - HZ); }
+    g.lineCap = "round"; g.lineJoin = "round";
+    // кисти: контур корпуса ярче, начинка бледнее
+    const R = (x, y, w, h, a = 0.4, lw = 2.5) => { g.strokeStyle = L(a); g.lineWidth = lw; g.strokeRect(x, y, w, h); };
+    const F = (x, y, w, h, a = 0.06) => { g.fillStyle = L(a); g.fillRect(x, y, w, h); };
+    const C = (x, y, r, a = 0.35, lw = 2) => { g.strokeStyle = L(a); g.lineWidth = lw; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); };
+    const D = (x, y, r, a = 0.4) => { g.fillStyle = L(a); g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    const P = (pts, a = 0.35, lw = 2, close = false) => { g.strokeStyle = L(a); g.lineWidth = lw; g.beginPath();
+      pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); if (close) g.closePath(); g.stroke(); };
+    const keys = (x, y, w, h, cols, rows, a = 0.22) => { const kw = w / cols, kh = h / rows;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) R(x + c * kw + kw * 0.12, y + r * kh + kh * 0.12, kw * 0.76, kh * 0.76, a, 1.2); };
+    const pcb = (x, y, w, h) => { F(x, y, w, h, 0.05); R(x, y, w, h, 0.18, 1.2);
+      for (let i = 0; i < 4; i++) { const yy = y + h * (0.2 + i * 0.2); P([[x + 4, yy], [x + w * (0.3 + rnd() * 0.4), yy], [x + w - 4, yy + (rnd() - 0.5) * h * 0.2]], 0.12, 1); }
+      R(x + w * 0.35, y + h * 0.3, w * 0.25, h * 0.35, 0.28, 1.5); };
+    const fan = (x, y, r) => { C(x, y, r, 0.3); C(x, y, r * 0.25, 0.35);
+      for (let k = 0; k < 5; k++) { const a = k * 1.2566; P([[x + Math.cos(a) * r * 0.25, y + Math.sin(a) * r * 0.25], [x + Math.cos(a + 0.5) * r * 0.9, y + Math.sin(a + 0.5) * r * 0.9]], 0.25, 1.5); } };
+    const T = {
+      keyboard(x, y, s) { const w = s * 3, h = s; F(x, y, w, h); R(x, y, w, h); keys(x + 6, y + 6, w * 0.78, h - 12, 14, 5);
+        R(x + w * 0.3, y + h - h * 0.22, w * 0.3, h * 0.14, 0.28, 1.4); keys(x + w * 0.82, y + 6, w * 0.16, h - 12, 3, 5, 0.18);
+        P([[x + w / 2, y], [x + w / 2 + 10, y - s * 0.4], [x + w / 2 - 20, y - s * 0.9]], 0.25); },
+      mouse(x, y, s) { g.strokeStyle = L(0.4); g.lineWidth = 2.5; g.beginPath(); g.ellipse(x, y, s * 0.35, s * 0.55, 0, 0, 7); g.stroke();
+        P([[x, y - s * 0.55], [x, y - s * 0.1]], 0.3); R(x - s * 0.05, y - s * 0.4, s * 0.1, s * 0.18, 0.4, 1.5); C(x, y + s * 0.2, s * 0.07, 0.4);
+        R(x - s * 0.15, y - s * 0.05, s * 0.3, s * 0.18, 0.18, 1); P([[x, y - s * 0.55], [x + s * 0.1, y - s * 0.9], [x + s * 0.4, y - s * 1.1]], 0.25); },
+      monitor(x, y, s) { const w = s * 2.2, h = s * 1.4; F(x, y, w, h); R(x, y, w, h); R(x + 8, y + 8, w - 16, h - 22, 0.2, 1.5);
+        for (let k = 1; k < 8; k++) F(x + 10, y + 8 + k * (h - 22) / 8, w - 20, 1, 0.07);
+        pcb(x + w * 0.35, y + h * 0.62, w * 0.3, h * 0.25);
+        P([[x + w * 0.45, y + h], [x + w * 0.42, y + h + s * 0.35], [x + w * 0.58, y + h + s * 0.35], [x + w * 0.55, y + h]], 0.35);
+        R(x + w * 0.3, y + h + s * 0.35, w * 0.4, s * 0.08, 0.35); },
+      tower(x, y, s) { const w = s * 0.8, h = s * 1.8; F(x, y, w, h); R(x, y, w, h);
+        for (let k = 0; k < 3; k++) R(x + 6, y + 8 + k * 12, w - 12, 9, 0.22, 1.2);
+        pcb(x + 6, y + 50, w * 0.6, h * 0.45); fan(x + w * 0.5, y + h * 0.78, w * 0.22); D(x + w * 0.8, y + 14, 3, 0.6); },
+      rack(x, y, s) { const w = s, h = s * 2.4, u = h / 14; F(x, y, w, h); R(x, y, w, h, 0.45, 3);
+        for (let k = 0; k < 13; k++) { const yy = y + 6 + k * u; R(x + 6, yy, w - 12, u - 3, 0.25, 1.2);
+          for (let v = 0; v < 6; v++) F(x + 12 + v * 5, yy + 3, 2, u - 9, 0.12); D(x + w - 14, yy + u / 2 - 1, 2.2, rnd() < 0.5 ? 0.7 : 0.3); D(x + w - 22, yy + u / 2 - 1, 2.2, 0.3); } },
+      laptop(x, y, s) { const w = s * 1.8, h = s * 1.1; F(x, y, w, h); R(x, y, w, h); R(x + 7, y + 7, w - 14, h - 14, 0.2, 1.5);
+        P([[x, y + h], [x - s * 0.2, y + h + s * 0.7], [x + w + s * 0.2, y + h + s * 0.7], [x + w, y + h]], 0.4, 2.5, true);
+        keys(x + 4, y + h + 6, w - 8, s * 0.38, 12, 4, 0.18); R(x + w * 0.38, y + h + s * 0.48, w * 0.24, s * 0.16, 0.25, 1.2);
+        R(x + w * 0.1, y + h + s * 0.08, w * 0.8, s * 0.5, 0.1, 1); },
+      printer(x, y, s) { const w = s * 1.8, h = s; F(x, y, w, h); R(x, y, w, h);
+        P([[x + w * 0.15, y], [x + w * 0.2, y - s * 0.45], [x + w * 0.8, y - s * 0.45], [x + w * 0.85, y]], 0.3);
+        R(x + w * 0.2, y + h, w * 0.6, s * 0.25, 0.35); for (let k = 1; k < 4; k++) F(x + w * 0.25, y + h + k * 5, w * 0.5, 1, 0.15);
+        for (let k = 0; k < 4; k++) C(x + w * (0.2 + k * 0.2), y + h * 0.55, s * 0.08, 0.35); P([[x + 8, y + h * 0.55], [x + w - 8, y + h * 0.55]], 0.18, 1);
+        pcb(x + w * 0.65, y + 8, w * 0.28, h * 0.3); },
+      scanner(x, y, s) { const w = s * 2, h = s * 1.3; F(x, y, w, h); R(x, y, w, h); R(x + 8, y + 8, w - 16, h - 16, 0.2, 1.5);
+        F(x + w * 0.42, y + 8, 5, h - 16, 0.3); P([[x + 10, y + h - 14], [x + w - 10, y + h - 14]], 0.2, 1); P([[x + 10, y + 14], [x + w - 10, y + 14]], 0.2, 1);
+        R(x + w * 0.4, y + h * 0.4, w * 0.1, h * 0.2, 0.3, 1.2); },
+      payterm(x, y, s) { const w = s * 0.7, h = s * 1.3; F(x, y, w, h); R(x, y, w, h); R(x + 6, y + 6, w - 12, h * 0.3, 0.25, 1.5);
+        keys(x + 6, y + h * 0.42, w - 12, h * 0.5, 3, 4, 0.3); F(x + w * 0.2, y - 6, w * 0.6, 4, 0.35);
+        R(x + w * 0.3, y + h * 0.2, w * 0.4, h * 0.1, 0.15, 1); },
+      register(x, y, s) { const w = s * 1.9, h = s; F(x, y, w, h); R(x, y, w, h); keys(x + 6, y + 6, w * 0.55, h * 0.55, 6, 3, 0.25);
+        R(x - 4, y + h * 0.7, w + 8, h * 0.3, 0.4); P([[x + w * 0.45, y + h * 0.85], [x + w * 0.55, y + h * 0.85]], 0.4);
+        P([[x + w * 0.8, y], [x + w * 0.8, y - s * 0.45]], 0.35); R(x + w * 0.66, y - s * 0.7, w * 0.3, s * 0.25, 0.4);
+        C(x + w * 0.78, y + h * 0.35, s * 0.18, 0.3); C(x + w * 0.78, y + h * 0.35, s * 0.06, 0.3); },
+      abacus(x, y, s) { const w = s * 1.6, h = s * 1.4, n = 9; R(x, y, w, h, 0.45, 3);
+        for (let r = 0; r < n; r++) { const yy = y + (r + 0.75) * h / (n + 0.5); P([[x, yy], [x + w, yy]], 0.2, 1.2);
+          const left = Math.floor(rnd() * 11);
+          for (let b = 0; b < 10; b++) { const bx = b < left ? x + 10 + b * s * 0.1 : x + w - 10 - (9 - b) * s * 0.1;
+            g.fillStyle = L(b === 4 || b === 5 ? 0.12 : 0.28); g.beginPath(); g.ellipse(bx, yy, s * 0.045, s * 0.06, 0, 0, 7); g.fill(); } } },
+    };
+    const list = Object.keys(T);
+    // полоса под платой: сетка мест с разбросом, предметы по кругу списка
+    let i = 0;
+    for (let row = 0; row < 3; row++) for (let x0 = 0; x0 < W; x0 += 270) {
+      const kind = list[(i++ * 7 + row * 3) % list.length], s = 55 + rnd() * 40;
+      const x = x0 + rnd() * 60, y = H * (0.6 + row * 0.1) + rnd() * 40;
+      wrapX(ox => T[kind](x + ox, y, s));
+    }
+    // горизонт: серверные стойки, системные блоки и мониторы стоят рядами
+    for (let x = 20; x < W - 200; ) { const k = ['rack', 'rack', 'tower', 'monitor'][Math.floor(rnd() * 4)], s = 70 + rnd() * 50;
+      const h = {rack: s * 2.4, tower: s * 1.8, monitor: s * 1.4 + s * 0.43}[k], w = {rack: s, tower: s * 0.8, monitor: s * 2.2}[k];
+      T[k](x, HZ - h, s); x += w + 14 + rnd() * 40; }
+  }, 1);
+}
 function v3lightbox(THREE) {
   return v3sky(THREE, "#05070a", (g, W, H, rnd, wrapX) => {
     for (let x = 0; x < W; x += 32) { g.fillStyle = "rgba(150,180,210,0.035)"; g.fillRect(x, 0, 1, H); }
@@ -1388,7 +1592,7 @@ const LOOK = {
   kicad:   {world: v3paper,    hemi: [0xffffff, 1.6], d1: [0xffffff, 2.2], d2: 0.8},
   cyber:   {world: v3backdrop, hemi: [0x8a6cff, 1.0], d1: [0xc9a8ff, 1.4], d2: 0.4, bloom: 0.75},
   galv:    {world: v3workshop, hemi: [0xffffff, 0.5], d1: [0xffffff, 1.6], d2: 0.3, room: true},
-  xray:    {world: v3lightbox, hemi: [0xffffff, 1.6], d1: [0xffffff, 2.2], d2: 0.8},
+  xray:    {world: v3xworld, hemi: [0xffffff, 1.6], d1: [0xffffff, 2.2], d2: 0.8},
   station: {world: v3space,    hemi: [0x8fa0c0, 0.45], d1: [0xfff4e0, 1.8], d2: 0.12, bloom: 0.85},
   matrix:  {world: v3matrix,   hemi: [0x5cff8c, 0.6], d1: [0xd0ffdc, 1.3], d2: 0.2, bloom: 0.75},
 }[STYLE] || null;
@@ -1680,6 +1884,7 @@ function updateProps(dt) {
   perchStep(dt);
   try { dayStep(dt); } catch (e) { if (!(e instanceof ReferenceError)) throw e; try { lookLights(1); } catch (e2) {} }
   if (HERO && Q.get('heroes') !== '0') mxSweep(dt);
+  decorStep(dt);
   styleSky();
   camViewStep(dt);   // TL объявлен ниже
   bundle.update(dt);
@@ -2276,6 +2481,7 @@ addEventListener('keydown', e => {
     active = L[(i + 1) % L.length]; e.preventDefault(); log('управление: ' + active.name);
   }
   if (k === 'ArrowUp') { e.shiftKey ? act.jump(5.5, 'sky') : act.jump(3, 'up'); e.preventDefault(); }
+  if (k === 'Space' && document.getElementById('player')) return;   // в ленте пробел — пауза / пуск (пульт), Клод не прыгает
   if (k === 'Space') { e.shiftKey ? act.jump(5.5) : act.jump(); e.preventDefault(); }
   if (k === 'KeyA') st.lookT.x = -1; if (k === 'KeyD') st.lookT.x = 1;
   if (k === 'KeyW') { st.lookT.y = 1; st.leanT = e.shiftKey ? 0 : -1; }
@@ -2314,6 +2520,11 @@ function step(dt) {
     z.s.material.opacity = Math.max(0, 1 - z.t / 2.2);
     if (z.t > 2.2) { scene.remove(z.s); zs.splice(i, 1); }
   }
+  camApply(dt, L);
+  for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].end <= T) { waiters[i].r(); waiters.splice(i, 1); }
+}
+// камера: следит за героями, приближение, поворот куба вида — вынесено из step(), чтобы работать и на паузе
+function camApply(dt, L = Object.values(chars)) {
   // камера — в середину между персонажами
   // в кадре — плата и те, кто на ней; кто в небе (облако, кресло, облачко Клода) — нет: может уйти и за кадр
   const Lc = L.filter(c => !c.sky), Lf = Lc.length ? Lc : L;
@@ -2341,7 +2552,6 @@ function step(dt) {
   cam.position.set(camX + camPan.x + CAM_OFF.x * camK, camPan.y + CAM_OFF.y * camK, camZ + camPan.z + CAM_OFF.z * camK);
   cam.lookAt(camX + camPan.x, 3 + camPan.y, camZ + camPan.z);
   try { if (DAY.place && DAY.sunG.parent) DAY.place(); } catch (e) {}   // солнце и луна — по уже сдвинутой камере
-  for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].end <= T) { waiters[i].r(); waiters.splice(i, 1); }
 }
 camX = Object.values(chars).reduce((a, c) => a + c.st.x, 0) / Object.values(chars).length;
 applyBg();
@@ -2350,7 +2560,7 @@ applyBg();
 // События идут по порядку; у каждого поле board — версия платы на тот момент, её .glb ставится на сцену.
 // &tlfrom=2026-12-08 &tlto=2026-12-09 — отрезок по времени (UTC), &tlonly=board — только смены платы,
 // &tlspeed=2 — вдвое быстрее, &tlkinds=request,problem,... — какие события показывать.
-const TL = {data: null, glb: {}, hud: null, ev: [], board: null, busy: new Set(), used: new Map(), gone: []};
+const TL = {data: null, glb: {}, glbGalv: {}, hud: null, ev: [], board: null, busy: new Set(), used: new Map(), gone: []};
 const TL_KIND = {
   request: ['REQUEST', '#ffd36e', 2.4], peer: ['MAIL FROM', '#8fd0ff', 1.8], send: ['MAIL TO', '#8fd0ff', 1.4],
   problem: ['PROBLEM', '#ff6a6a', 1.8], fix: ['FIXED', '#7dff9a', 1.6], route: ['ROUTING', '#c9a2ff', 1.6],
@@ -2364,7 +2574,8 @@ async function tlLoad() {
   const base = new URL('../', url);                                 // пути .glb в ленте — от папки timeline/
   // &style=matrix (cyber, xray…) — те же версии платы из папки boards-<стиль>/ (clawd timeline --glb --style matrix)
   const sty = Q.get('style'), restyle = g => sty && sty !== 'galv' ? g.replace(/(^|\/)boards(-[a-z]+)?\//, '$1boards-' + sty + '/') : g;
-  for (const c of d.commits) if (c.glb) TL.glb[c.short] = new URL(restyle(c.glb), base).href;
+  for (const c of d.commits) if (c.glb) { TL.glb[c.short] = new URL(restyle(c.glb), base).href;
+    TL.glbGalv[c.short] = new URL(c.glb, base).href; }   // запасная — гальваника, если стилевой версии нет
   TL.ev = tlSelect(d);
   const first = TL.ev.find(e => TL.glb[e.board]) || {board: d.commits.find(c => c.glb)?.short};
   BOARD.url = TL.glb[first.board]; TL.board = first.board;
@@ -2404,11 +2615,33 @@ function tlHud() {
   cam.add(m); scene.add(cam);
   return TL.hud = {cv, g: cv.getContext('2d'), tex, mesh: m, y0: m.position.y};
 }
+// цвета верхней панели и подписи событий — под стиль сцены (как кнопки куба и переключатель стиля)
+// bg — подложка, st — обводка букв, lab/txt/dim — подписи, текст, серое; ok/mid/low — полоски лимитов; off — пустой сегмент;
+// tok/day — счётчики; mono — цвета видов событий в один тон стиля (по яркости исходного)
+const HUD = Object.assign({bg: 'rgba(8,10,24,.78)', st: 'rgba(8,10,24,.85)', lab: '#e8ecff', txt: '#eef0fa', dim: '#8a90b0', ok: '#5be37d', mid: '#ffd36e', low: '#ff5f6d',
+  off: '#2a2f4a', tok: '#7fd3ff', tokL: '#9aa3c7', day: '#ffb25b', ff: '#ffd36e', mono: null}, {
+  xray:    {bg: 'rgba(12,15,19,.8)', st: 'rgba(8,10,13,.9)', lab: '#dfe8f2', txt: '#eef4fa', dim: '#7f8a96', ok: '#dfe8f2', mid: '#a3aebb', low: '#6c7682',
+            off: '#262c33', tok: '#eef4fa', tokL: '#8f99a4', day: '#ffffff', ff: '#ffffff', mono: [[0x8f, 0x99, 0xa4], [0xf4, 0xf8, 0xfc]]},
+  cyber:   {bg: 'rgba(26,8,48,.82)', st: 'rgba(18,4,34,.9)', lab: '#ff3ccd', txt: '#f6eaff', dim: '#a27cc4', ok: '#5fe8ff', mid: '#ff3ccd', low: '#ff4d6d',
+            off: '#2e1248', tok: '#ff3ccd', tokL: '#a27cc4', day: '#5fe8ff', ff: '#ff3ccd'},
+  galv:    {bg: 'rgba(38,42,48,.82)', st: 'rgba(24,27,31,.9)', lab: '#e9edf2', txt: '#f2f4f7', dim: '#9aa1aa', ok: '#e6b84a', mid: '#c9874a', low: '#b4503a',
+            off: '#3a3f46', tok: '#f6e2a6', tokL: '#9aa1aa', day: '#e6b84a', ff: '#e6b84a'},
+  station: {bg: 'rgba(32,34,38,.85)', st: 'rgba(20,21,24,.9)', lab: '#ffe8a5', txt: '#fff4d8', dim: '#b4b9c0', ok: '#ffd27a', mid: '#ff9a3c', low: '#ff4d3d',
+            off: '#3c4046', tok: '#ffd27a', tokL: '#b4b9c0', day: '#ffe8a5', ff: '#ffd27a'},
+  matrix:  {bg: 'rgba(0,10,4,.86)', st: 'rgba(0,6,2,.92)', lab: '#3cff78', txt: '#c8ffd4', dim: '#1f8a44', ok: '#3cff78', mid: '#a8ff3c', low: '#1f8a44',
+            off: '#0a2a14', tok: '#3cff78', tokL: '#1f8a44', day: '#c8ffd4', ff: '#3cff78', mono: [[0x1f, 0x8a, 0x44], [0xc8, 0xff, 0xd4]]},
+}[STYLE] || {});
+// цвет вида события в стиле: в одноцветных стилях — оттенок по яркости исходного цвета
+function hudKind(c) {
+  if (!HUD.mono) return c;
+  const n = parseInt(c.slice(1), 16), l = (0.3 * (n >> 16) + 0.59 * (n >> 8 & 255) + 0.11 * (n & 255)) / 255, k = Math.min(1, Math.max(0, (l - 0.45) / 0.55));
+  const [a, b] = HUD.mono; return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',') + ')';
+}
 function tlCaption(e) {
-  const {cv, g, tex} = tlHud(), [label, color] = TL_KIND[e.kind] || [e.kind, '#fff'];
+  const {cv, g, tex} = tlHud(), [label, kc] = TL_KIND[e.kind] || [e.kind, '#ffffff'], color = hudKind(kc);
   const s = cv.width / 1280, pad = 18 * s;
   g.clearRect(0, 0, cv.width, cv.height);
-  g.fillStyle = 'rgba(8,10,24,.78)'; g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = HUD.bg; g.fillRect(0, 0, cv.width, cv.height);
   g.fillStyle = color; g.fillRect(0, 0, 6 * s, cv.height);
   const d = new Date(e.t), when = tlStamp(d);
   const who = (TL.data.sessions[e.session] || {}).title || (e.session ? e.session.slice(0, 8) : 'git');
@@ -2416,13 +2649,13 @@ function tlCaption(e) {
   g.font = `bold ${22 * s}px system-ui, sans-serif`; g.fillStyle = color; g.textBaseline = 'top';
   g.fillText(head, pad, pad * 0.8);
   const hw = g.measureText(head).width;
-  g.font = `${18 * s}px system-ui, sans-serif`; g.fillStyle = '#8a90b0';
+  g.font = `${18 * s}px system-ui, sans-serif`; g.fillStyle = HUD.dim;
   g.fillText(when + '  ·  ' + who + (e.board ? '  ·  board ' + e.board : ''), pad + hw + 16 * s, pad * 0.8 + 3 * s);
   let text = e.text || (e.kind === 'route' ? `${e.tracks} tracks, ${e.vias} vias, ${e.seconds} s`
     : e.kind === 'show' ? (e.files || []).join(', ') : e.kind === 'push' ? 'git push' : '');
   if (e.kind === 'commit') text = e.hash + '  ' + text;
   text = text.replace(/<\/?pasted_content[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();   // служебные теги вставок — прочь
-  g.font = `${24 * s}px system-ui, sans-serif`; g.fillStyle = '#eef0fa';
+  g.font = `${24 * s}px system-ui, sans-serif`; g.fillStyle = HUD.txt;
   const maxW = cv.width - 2 * pad, lines = [];               // перенос по словам, не больше двух строк
   for (const w of text.split(' ')) {
     const cur = lines.length ? lines[lines.length - 1] : null;
@@ -2442,7 +2675,12 @@ async function tlSwap(hash) {
   if (BOARD.g) BOARD.g.updateMatrixWorld(true);
   for (const [r, p] of Object.entries(BOARD.parts || {})) { was[r] = p.box.getCenter(V3()); wasS[r] = p.box.getSize(V3()); wasO[r] = p.o; }
   const first = !BOARD.g;
-  await loadBoard(url); TL.board = hash;
+  try { await loadBoard(url); }
+  catch (err) {                                       // версии в этом стиле нет (не собрана) — берём гальванику, лента не встаёт
+    const alt = TL.glbGalv[hash]; if (!alt || alt === url) throw err;
+    log('нет платы ' + url + ' — беру ' + alt); await loadBoard(alt);
+  }
+  TL.board = hash;
   // новые, сдвинутые и заменённые (другой размер) детали: их «ставит» Клод (tlBuild).
   // Убранные, сдвинутые и заменённые старые — остаются на месте призраками, Клод их снимает и они улетают вверх.
   // Если сменилось почти всё — это другая плата, не стройка
@@ -2670,8 +2908,17 @@ const DAY = (() => {
   const mk = (cells, col, px) => { const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({color: col, fog: false});
     cells.forEach(([x, y]) => { const b = box(px, px, px, m); b.position.set(x * px, y * px, 0); g.add(b); }); return g; };
   const disc = (R, f) => { const out = []; for (let x = -R; x <= R; x++) for (let y = -R; y <= R; y++) if (x * x + y * y <= R * R + R * 0.6 && f(x, y)) out.push([x, y]); return out; };
-  const sunG = mk(disc(3, () => true), 0xffd84a, 0.9);
-  const rays = mk([[0, 9], [0, -9], [9, 0], [-9, 0], [7, 7], [-7, 7], [7, -7], [-7, -7]], 0xffb020, 0.7); sunG.add(rays);
+  // солнце по стилю: [диск, лучи]; в киберпанке лучи разноцветные неоновые и перебирают цвета (ledStep)
+  const SC = {xray: [0xdfe5ec, 0x9aa4ae], cyber: [0x2a0846, 0x5fe8ff], galv: [0xe6b84a, 0xc9874a], station: [0xfff4d0, 0xffd27a],
+    matrix: [0x3cff78, 0x1f8a44]}[STYLE] || [0xffd84a, 0xffb020];
+  const sunG = mk(disc(3, () => true), SC[0], 0.9);
+  const rays = mk([[0, 9], [0, -9], [9, 0], [-9, 0], [7, 7], [-7, 7], [7, -7], [-7, -7]], SC[1], 0.7); sunG.add(rays);
+  if (STYLE === 'cyber') {                           // каждому лучу — свой материал и свой неон
+    const NEON = [0x5fe8ff, 0xff3ccd, 0xffe14a, 0x7dff9a, 0xc9a2ff, 0xff8a3c, 0x3c7dff, 0xff5f9e];
+    rays.children.forEach((b, i) => { b.material = new THREE.MeshBasicMaterial({color: NEON[i % NEON.length], fog: false}); });
+    rays.userData.neon = NEON;
+    const ring = mk(disc(3, (x, y) => x * x + y * y >= 6), 0xffb3ec, 0.9); ring.position.z = 0.05; sunG.add(ring);   // розовый кант, середина тёмно-фиолетовая
+  }
   const moonG = mk(disc(3, (x, y) => (x - 1.6) ** 2 + (y - 0.6) ** 2 > 7), 0xeef0ff, 0.9);     // серп
   const sp = new Float32Array(240 * 3); for (let i = 0; i < 240; i++) { const a = Math.random() * 6.283, e = 0.15 + Math.random() * 1.2, r = 300;
     sp.set([Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r], i * 3); }
@@ -2696,7 +2943,6 @@ function dayStep(dt) {
   const th = (h - 6) / 24 * Math.PI * 2, el = Math.sin(th);                 // 6:00 — восход, 12:00 — зенит, 18:00 — закат
   // дуга в плоскости экрана (камера ортогональная): всегда в кадре, за платой, при любом зуме и повороте
   // ставится после того, как камера в этом кадре сдвинулась (иначе при вращении луна отстаёт на кадр и дёргается)
-  DAY.rays.rotation.z += dt * (TL.ff ? 3 : 0.4);
   DAY.place = () => { if (!DAY.sunG.visible && !DAY.moonG.visible) return;
   cam.updateMatrixWorld();
   const hw = VIEW / 2 / cam.zoom, hh2 = hw * H / W;
@@ -2799,16 +3045,16 @@ function tlTop() {
   const {cv, g, tex} = TL.top, s = cv.width / 1280, pad = 22 * s, fs = 30 * s, y = pad;
   g.clearRect(0, 0, cv.width, cv.height); g.textBaseline = 'top';
   g.font = `bold ${fs}px ui-monospace, monospace`;         // без подложки: надписи висят прямо над сценой, с тёмной обводкой
-  g.lineJoin = 'round'; g.lineWidth = 5 * s; g.strokeStyle = 'rgba(8,10,24,.85)';
+  g.lineJoin = 'round'; g.lineWidth = 5 * s; g.strokeStyle = HUD.st;
   const text = (t, x0) => { g.strokeText(t, x0, y); g.fillText(t, x0, y); };
   let x = pad;
   const label = (t, col) => { g.fillStyle = col; text(t, x); x += g.measureText(t).width + 10 * s; };
   if (Q.get('stamina') !== '0') {                             // полоски жизни, как на Денди: сегменты, цвет от зелёного к красному
     tlStamina(TL.clock).forEach((v, i) => {
-      label(i ? 'WEEK' : '5H', '#e8ecff');
-      const N = 16, sw = 11 * s, sh = fs * 0.8, col = v > 0.5 ? '#5be37d' : v > 0.25 ? '#ffd36e' : '#ff5f6d';
-      g.fillStyle = 'rgba(8,10,24,.75)'; g.fillRect(x - 4 * s, y - 3 * s, N * (sw + 3 * s) + 5 * s, sh + 6 * s);
-      for (let k = 0; k < N; k++) { g.fillStyle = k < Math.round(v * N) ? col : '#2a2f4a'; g.fillRect(x + k * (sw + 3 * s), y, sw, sh); }
+      label(i ? 'WEEK' : '5H', HUD.lab);
+      const N = 16, sw = 11 * s, sh = fs * 0.8, col = v > 0.5 ? HUD.ok : v > 0.25 ? HUD.mid : HUD.low;
+      g.fillStyle = HUD.bg; g.fillRect(x - 4 * s, y - 3 * s, N * (sw + 3 * s) + 5 * s, sh + 6 * s);
+      for (let k = 0; k < N; k++) { g.fillStyle = k < Math.round(v * N) ? col : HUD.off; g.fillRect(x + k * (sw + 3 * s), y, sw, sh); }
       x += N * (sw + 3 * s) + 36 * s;
     });
   }
@@ -2816,11 +3062,11 @@ function tlTop() {
   if (st) {                                                   // токены Claude набегают по ходу истории, рядом — стрик дней подряд
     TL.tokShow = TL.tokShow == null || TL.ff ? st.tok : TL.tokShow + (st.tok - TL.tokShow) * 0.35;
     g.font = `bold ${fs * 0.8}px ui-monospace, monospace`;
-    label('TOK', '#9aa3c7'); label(fmtTok(TL.tokShow), '#7fd3ff');
-    if (st.streak > 1) { x += 8 * s; label('DAY', '#9aa3c7'); label(String(st.streak), '#ffb25b'); }
+    label('TOK', HUD.tokL); label(fmtTok(TL.tokShow), HUD.tok);
+    if (st.streak > 1) { x += 8 * s; label('DAY', HUD.tokL); label(String(st.streak), HUD.day); }
     g.font = `bold ${fs}px ui-monospace, monospace`;
   }
-  g.textAlign = 'right'; g.fillStyle = TL.ff ? '#ffd36e' : '#eef0fa';
+  g.textAlign = 'right'; g.fillStyle = TL.ff ? HUD.ff : HUD.txt;
   text((TL.ff ? '>> ' : '') + tlStamp(new Date(TL.clock)), cv.width - pad);
   g.textAlign = 'left';
   tex.needsUpdate = true;
@@ -2872,7 +3118,7 @@ async function playTimeline() {
     const changed = e.board && e.board !== TL.board && TL.glb[e.board];
     if (behind(ei) && !changed && !['commit', 'push'].includes(e.kind)) continue;   // &tlfit: отстаём — рядовое пропускаем
     if (changed) {
-      const fresh = await tlSwap(e.board);
+      const fresh = await tlSwap(e.board).catch(err => { log('плата ' + e.board + ' не загрузилась: ' + err); return []; });
       if ((fresh.length || TL.gone.length) && chars.clawd) {   // стройка до реакции на событие (обычно коммит)
         TL.busy.add(chars.clawd); await tlHalt(chars.clawd);
         tlCaption(e); await tlBuild(fresh, run); TL.busy.delete(chars.clawd);
@@ -3958,13 +4204,61 @@ const boardReady = (TL_URL ? tlLoad() : Promise.resolve()).then(() => {
 }).catch(e => { console.error(e); log('плата не загрузилась: ' + e.message); });
 
 let last = performance.now(), offline = false;
+// скорость живого просмотра (пульт под кнопкой стиля, &speed=2): шаг сцены за кадр умножается, кадры не пропускаются; 0 — пауза
+let SPEED = Math.max(0, +(Q.get('speed') || 1)), PAUSED = false;
+// &paused=1 (смена стиля на паузе): лента открывается с той же минуты и снова встаёт на паузу, как только покажет первое событие
+if (Q.get('paused') === '1') { const iv = setInterval(() => { if (typeof TL !== 'undefined' && TL.lastE) { PAUSED = true; clearInterval(iv);
+  const b = document.querySelector('#player [data-a=play]'); if (b) b.textContent = '▶'; } }, 200); }
 function advance(dt) { while (dt > 1e-9) { const h = Math.min(dt, 1 / 120); step(h); dt -= h; } }
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!offline) { advance(dt); draw(); }
+  if (!offline) { if (!PAUSED) advance(dt * SPEED); else { camViewStep(dt); camApply(dt); decorStep(dt); } draw(); }   // на паузе камера живая
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+// пульт ленты под кнопкой стиля: ⏮ день назад, ⏸/▶ пауза, ⏭ день вперёд, скорость 0.5–8×, шкала дат всей истории.
+// Сцена не умеет отматываться — переход на дату открывает ленту заново с &tlfrom= (вступление пропускается, &tlempty=0)
+if (TL_URL && !Q.get('render')) {
+  const P = document.createElement('div'); P.id = 'player'; P.className = STYLE;
+  const SP = [0.5, 1, 2, 4, 8];
+  P.innerHTML = '<div class="row"><button data-a="prev" title="на день назад">⏮</button><button data-a="play" title="пауза / пуск">⏸</button>' +
+    '<button data-a="next" title="на день вперёд">⏭</button><button data-a="speed" class="sp" title="скорость">1×</button></div>' +
+    '<div class="bar" title="перейти к дате"><div class="fill"></div><div class="knob"></div></div><div class="dates"><span></span><b></b><span></span></div>';
+  document.body.appendChild(P);
+  const $ = q => P.querySelector(q), fill = $('.fill'), knob = $('.knob'), bar = $('.bar'), [d0, dc, d1] = P.querySelectorAll('.dates > *');
+  const fmt = ms => { const d = new Date(ms); return String(d.getUTCDate()).padStart(2, '0') + '.' + String(d.getUTCMonth() + 1).padStart(2, '0'); };
+  const span = () => { const E = TL.data && TL.data.events; return E && E.length ? [+new Date(E[0].t), +new Date(E[E.length - 1].t)] : null; };
+  const go = ms => {                                   // открыть ленту заново с этого времени, остальные параметры — те же
+    const u = new URL(location.href); u.searchParams.set('tlfrom', new Date(ms).toISOString().slice(0, 16)); u.searchParams.set('tlempty', '0');
+    u.searchParams.set('speed', String(SPEED)); u.searchParams.delete('paused'); location.href = u.href; };
+  const showSpeed = () => { $('.sp').textContent = SPEED + '×'; };
+  const setSpeed = v => { SPEED = v; showSpeed(); const u = new URL(location.href); u.searchParams.set('speed', String(v)); history.replaceState(null, '', u.href); };
+  showSpeed();
+  P.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; b.blur();   // фокус не держим: пробел — только пауза
+    const a = b.dataset.a, now = TL.clock || (span() || [0])[0];
+    if (a === 'play') { PAUSED = !PAUSED; b.textContent = PAUSED ? '▶' : '⏸'; }
+    if (a === 'speed') setSpeed(SP[(SP.indexOf(SPEED) + 1) % SP.length] || 1);
+    const day = 864e5, start = Math.floor(now / day) * day;   // сутки по UTC, как часы ленты
+    if (a === 'prev') go(now - start > 3600e3 ? start : start - day);
+    if (a === 'next') go(start + day);
+  };
+  const at = e => { const r = bar.getBoundingClientRect(), sp = span(); return sp && sp[0] + (sp[1] - sp[0]) * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  bar.onclick = e => { const ms = at(e); if (ms) go(ms); };
+  bar.onmousemove = e => { const ms = at(e); if (ms) bar.title = 'перейти к ' + fmt(ms) + ' ' + new Date(ms).toISOString().slice(11, 16); };
+  setInterval(() => {
+    const sp = span(); if (!sp) return;
+    const k = TL.clock ? Math.max(0, Math.min(1, (TL.clock - sp[0]) / (sp[1] - sp[0]))) : 0;
+    fill.style.width = (k * 100).toFixed(2) + '%'; knob.style.left = (k * 100).toFixed(2) + '%';
+    d0.textContent = fmt(sp[0]); d1.textContent = fmt(sp[1]); dc.textContent = TL.clock ? fmt(TL.clock) : '';
+  }, 300);
+  window.addEventListener('keydown', e => {             // пробел или P — пауза / пуск, [ ] — медленнее / быстрее
+    if (e.target.closest && e.target.closest('input,textarea')) return;
+    if (e.code === 'Space') { e.preventDefault(); if (e.repeat) return; }   // без прокрутки и без «нажатия» кнопки в фокусе
+    if (e.code === 'Space' || e.key === 'p' || e.key === 'з') { PAUSED = !PAUSED; $('[data-a=play]').textContent = PAUSED ? '▶' : '⏸'; }
+    if (e.key === ']' || e.key === '[') { const i = SP.indexOf(SPEED); setSpeed(SP[Math.max(0, Math.min(SP.length - 1, (i < 0 ? 1 : i) + (e.key === ']' ? 1 : -1)))]); }
+  });
+}
 
 // render(script, {name, fps}) — покадровый рендер: кадры уходят на сервер (clawd serve), ffmpeg собирает recordings/<name>.mp4
 async function render(script, opt = {}) {
