@@ -3199,15 +3199,29 @@ async function playTimeline() {
 }
 // ---------- финальные титры: тепловая карта дней Claude (как во вкладке Stats) и итоги; дни этого проекта обведены.
 // &credits=0 — без титров, &credits=15 — держать 15 с
+// палитра титров по стилю: фон, рамка, заголовок, подписи, оси, ступени клеток (пусто → максимум), обводка дней проекта
+const CRED = Object.assign({bg: 'rgba(8,10,24,.96)', edge: '#2a2f4a', title: '#eef0fa', sub: '#9aa3c7', axis: '#6b7396',
+  shades: ['#1c2140', '#1f4d3a', '#2e7d4f', '#4cb86a', '#8ef59b'], mark: '#ffd36e'}, {
+  xray:    {bg: 'rgba(10,13,17,.95)', edge: '#3a434d', title: '#eef4fa', sub: '#8f99a4', axis: '#6c7682',
+            shades: ['#1a2027', '#3a444f', '#66717d', '#a3aebb', '#f4f8fc'], mark: '#ffffff'},
+  cyber:   {bg: 'rgba(20,4,40,.95)', edge: '#ff3ccd', title: '#f6eaff', sub: '#a27cc4', axis: '#7a5a9c',
+            shades: ['#2a0e46', '#4a1a7a', '#8a2bb0', '#ff3ccd', '#5fe8ff'], mark: '#fff35c'},
+  galv:    {bg: 'rgba(30,33,38,.95)', edge: '#6a7079', title: '#f2f4f7', sub: '#9aa1aa', axis: '#7a8089',
+            shades: ['#2c3036', '#5a4a34', '#8f6a3a', '#c9874a', '#f6e2a6'], mark: '#e9edf2'},
+  station: {bg: 'rgba(28,30,34,.95)', edge: '#5a5e66', title: '#fff4d8', sub: '#b4b9c0', axis: '#8a8f97',
+            shades: ['#2e3136', '#5c4424', '#a0601e', '#ff9a3c', '#ffe8a5'], mark: '#fff4d8'},
+  matrix:  {bg: 'rgba(0,8,3,.96)', edge: '#1f8a44', title: '#c8ffd4', sub: '#1f8a44', axis: '#17662f',
+            shades: ['#06180c', '#0d3a1c', '#17662f', '#2fbf5c', '#a8ffbe'], mark: '#c8ffd4'},
+}[STYLE] || {});
 async function tlCredits(sec) {
   const P = tlStatsPrep(); if (!P) return;
   const S = P.S, cv = document.createElement('canvas'); cv.width = 1600; cv.height = 900;
   const g = cv.getContext('2d'), F = 'ui-monospace, monospace';
-  g.fillStyle = 'rgba(8,10,24,.96)'; g.beginPath(); g.roundRect ? g.roundRect(40, 40, 1520, 820, 28) : g.rect(40, 40, 1520, 820); g.fill();
-  g.strokeStyle = '#2a2f4a'; g.lineWidth = 3; g.stroke();
-  g.textBaseline = 'top'; g.fillStyle = '#eef0fa'; g.font = `bold 56px ${F}`;
+  g.fillStyle = CRED.bg; g.beginPath(); g.roundRect ? g.roundRect(40, 40, 1520, 820, 28) : g.rect(40, 40, 1520, 820); g.fill();
+  g.strokeStyle = CRED.edge; g.lineWidth = 3; g.stroke();
+  g.textBaseline = 'top'; g.fillStyle = CRED.title; g.font = `bold 56px ${F}`;
   g.fillText((TL.data.project || 'project') + ' · Claude', 100, 90);
-  g.fillStyle = '#9aa3c7'; g.font = `30px ${F}`;
+  g.fillStyle = CRED.sub; g.font = `30px ${F}`;
   g.fillText(S.firstDay + ' — ' + P.days[P.days.length - 1] + '  ·  ' + S.activeDays + ' / ' + S.spanDays + ' active days', 100, 162);
   // сетка: столбцы — недели (с понедельника), строки — дни недели
   const d0 = new Date(P.days[0]); const wd0 = (d0.getDay() + 6) % 7;
@@ -3215,12 +3229,12 @@ async function tlCredits(sec) {
   const nW = Math.ceil((wd0 + (new Date(P.days[P.days.length - 1]) - d0) / 864e5 + 1) / 7);
   const sz = Math.min(cell, (1500 - X0) / nW - gap);
   const proj = new Set(Object.keys(P.byDay));
-  const shades = ['#1c2140', '#1f4d3a', '#2e7d4f', '#4cb86a', '#8ef59b'];
+  const shades = CRED.shades;
   const cells = [];
   const nDays = Math.round((new Date(P.days[P.days.length - 1]) - d0) / 864e5) + 1;   // пустые дни — тёмные клетки
   for (let j = 0; j < nDays; j++) { const i = j + wd0; g.fillStyle = shades[0];
     g.fillRect(X0 + Math.floor(i / 7) * (sz + gap), Y0 + (i % 7) * (sz + gap), sz, sz); }
-  g.fillStyle = '#6b7396'; g.font = `18px ${F}`;
+  g.fillStyle = CRED.axis; g.font = `18px ${F}`;
   for (let j = 0, pm = -1; j < nDays; j++) { const dd = new Date(+d0 + j * 864e5);       // месяцы над сеткой
     if (dd.getMonth() !== pm && dd.getDate() <= 7) { pm = dd.getMonth();
       g.fillText(['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][pm], X0 + Math.floor((j + wd0) / 7) * (sz + gap), Y0 - 28); } }
@@ -3229,7 +3243,7 @@ async function tlCredits(sec) {
     const v = (d.tokens || 0) / max, lv = !d.tokens ? 0 : v < 0.08 ? 1 : v < 0.25 ? 2 : v < 0.55 ? 3 : 4;
     cells.push({cx, cy, lv, proj: proj.has(d.date)});
   });
-  ['MON', '', 'WED', '', 'FRI', '', 'SUN'].forEach((t, i) => { g.fillStyle = '#6b7396'; g.font = `18px ${F}`; g.textAlign = 'right'; g.fillText(t, X0 - 12, Y0 + i * (sz + gap) + 2); });
+  ['MON', '', 'WED', '', 'FRI', '', 'SUN'].forEach((t, i) => { g.fillStyle = CRED.axis; g.font = `18px ${F}`; g.textAlign = 'right'; g.fillText(t, X0 - 12, Y0 + i * (sz + gap) + 2); });
   g.textAlign = 'left';
   // итоги
   const rows = [['TOKENS', fmtTok(S.totalTokens)], ['SESSIONS', String(S.sessions)], ['LONGEST STREAK', S.longestStreak + ' days'],
@@ -3237,9 +3251,9 @@ async function tlCredits(sec) {
     ['IN / OUT', fmtTok(S.tokens.inputTokens) + ' / ' + fmtTok(S.tokens.outputTokens)]];
   const Y1 = Y0 + 7 * (sz + gap) + 50;
   rows.forEach(([k, v], i) => { const cx = 100 + (i % 3) * 470, cy = Y1 + Math.floor(i / 3) * 110;
-    g.fillStyle = '#9aa3c7'; g.font = `24px ${F}`; g.fillText(k, cx, cy);
-    g.fillStyle = '#eef0fa'; g.font = `bold 42px ${F}`; g.fillText(v, cx, cy + 34); });
-  g.fillStyle = '#6b7396'; g.font = `20px ${F}`;
+    g.fillStyle = CRED.sub; g.font = `24px ${F}`; g.fillText(k, cx, cy);
+    g.fillStyle = CRED.title; g.font = `bold 42px ${F}`; g.fillText(v, cx, cy + 34); });
+  g.fillStyle = CRED.axis; g.font = `20px ${F}`;
   g.fillText('▢ outlined — days of ' + (TL.data.project || 'this project'), 100, Math.min(820, Y1 + 220));
   const base = g.getImageData(0, 0, cv.width, cv.height);
   const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding;
@@ -3250,7 +3264,7 @@ async function tlCredits(sec) {
     g.putImageData(base, 0, 0); const n = Math.round(cells.length * q);
     for (let i = 0; i < cells.length; i++) { const c = cells[i];
       g.fillStyle = shades[i < n ? c.lv : 0]; g.fillRect(c.cx, c.cy, sz, sz);
-      if (c.proj && i < n) { g.strokeStyle = '#ffd36e'; g.lineWidth = 2.5; g.strokeRect(c.cx - 1.5, c.cy - 1.5, sz + 3, sz + 3); } }
+      if (c.proj && i < n) { g.strokeStyle = CRED.mark; g.lineWidth = 2.5; g.strokeRect(c.cx - 1.5, c.cy - 1.5, sz + 3, sz + 3); } }
     tex.needsUpdate = true;
   };
   paint(0);
