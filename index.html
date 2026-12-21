@@ -2599,7 +2599,7 @@ function makeChar(name, kind, x0) {
   c.step = dt => {
     const dir = st.keyDir || st.cmdDir;
     if (st.keyDir || st.keyCrouch) wake();
-    const crouchOn = st.keyCrouch || st.cmdCrouch || st.sleep;
+    const crouchOn = st.keyCrouch || st.cmdCrouch || st.sleep || (st.avert || 0) > 0.5;   // от сварки — пригнулся
     // бег
     const slow = crouchOn && !st.sleep ? 0.4 : 1;
     let wx = dir * st.speed * slow, wz = 0;
@@ -2693,12 +2693,14 @@ function makeChar(name, kind, x0) {
     c.root.position.set(st.x, st.y, st.z);
     st.turn = lerp(st.turn, st.turnT, dt * 10);
     // сварка рядом: отвернуться от дуги и зажмуриться, чтобы не испортить глаза
-    const avert = WELD.on && WELD.c !== c && c.root.visible;
+    // (в чёрных очках — наоборот, разворачивается к дуге и смотрит)
+    const watch = WELD.on && WELD.c !== c && c.root.visible && c.weldMode === 'shades';
+    const avert = WELD.on && WELD.c !== c && c.root.visible && !watch;
     st.avert = lerp(st.avert || 0, avert ? 1 : 0, dt * 8);
     if (avert) st.blink = Math.max(st.blink, 0.05);
     // на плате: лицом по ходу, а стоя — снова к зрителю
-    if (BOARD.grid) { const hold = avert ? Math.atan2(st.x - WELD.p.x, st.z - WELD.p.z) : st.faceHold;
-      if ((sp < 1 && !st.nav) || avert) st.face = angLerp(st.face, hold ?? 0, dt * (hold == null ? 3 : 10)); c.root.rotation.y = angLerp(c.root.rotation.y, st.face + st.turn, dt * 12); }
+    if (BOARD.grid) { const hold = avert ? Math.atan2(st.x - WELD.p.x, st.z - WELD.p.z) : watch ? Math.atan2(WELD.p.x - st.x, WELD.p.z - st.z) : st.faceHold;
+      if ((sp < 1 && !st.nav) || avert || watch) st.face = angLerp(st.face, hold ?? 0, dt * (hold == null ? 3 : 10)); c.root.rotation.y = angLerp(c.root.rotation.y, st.face + st.turn, dt * 12); }
     else c.root.rotation.y = st.turn + st.avert * Math.PI;
     // тень
     c.shadow.position.set(st.x, fl + 0.06, st.z); c.shadow.rotation.z = BOARD.grid ? c.root.rotation.y : 0;
@@ -3261,11 +3263,50 @@ function weldFx(M) {
   step();
   return () => { live = false; M.arc = false; };
 }
+// чёрные очки зрителю: по размеру его глаз (c.mxEyes) — две тёмные линзы с бликом и перемычка
+function shadesOn(c) {
+  if (c.shades || !c.mxEyes || c.mxEyes.length < 2) return false;
+  c.root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(c.bodyG.matrixWorld).invert(), M4 = new THREE.Matrix4();
+  const bb = c.mxEyes.map(e => { const b = new THREE.Box3();
+    e.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(inv, o.matrixWorld))); } });
+    return b; });
+  const g = new THREE.Group(), mL = new THREE.MeshStandardMaterial({color: 0x050608, metalness: 0.7, roughness: 0.15}),
+    mG = new THREE.MeshBasicMaterial({color: 0xffffff});
+  const zf = Math.max(...bb.map(b => b.max.z)) + 0.12, ys = bb.map(b => (b.min.y + b.max.y) / 2), y = (ys[0] + ys[1]) / 2;
+  const L = bb.map(b => { const w = Math.max(1.3, b.max.x - b.min.x + 0.5), h = Math.max(0.95, Math.min(1.6, (b.max.y - b.min.y) * 0.8 + 0.35));
+    const cx = (b.min.x + b.max.x) / 2, l = box(w, h, 0.2, mL); l.position.set(cx, y, zf); g.add(l);
+    const gl = box(w * 0.22, h * 0.2, 0.05, mG); gl.position.set(cx - w * 0.25, y + h * 0.22, zf + 0.12); g.add(gl);   // блик
+    return {cx, w}; }).sort((a, b) => a.cx - b.cx);
+  const x0 = L[0].cx + L[0].w / 2, x1 = L[1].cx - L[1].w / 2;
+  if (x1 > x0) { const br = box(x1 - x0 + 0.1, 0.22, 0.18, mL); br.position.set((x0 + x1) / 2, y + 0.2, zf); g.add(br); }
+  g.traverse(o => { o.userData.mx = 1; });
+  g.scale.setScalar(0.01); c.bodyG.add(g); c.shades = g;
+  puff(g.getWorldPosition(V3()).add(V3(0, 0, 0)), 5, 0.3, 0x30343a); blip(1.6, 0.03);
+  tween(0.3, k => g.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin);
+  return true;
+}
+async function shadesOff(c) {
+  const g = c.shades; if (!g) return; c.shades = null;
+  await tween(0.25, k => g.scale.setScalar(Math.max(0.01, 1 - k)), ease.in);
+  c.bodyG.remove(g); puff(g.getWorldPosition(V3()), 4, 0.25, 0x30343a);
+}
+// зрители сварки: кто-то надевает очки и смотрит на дугу, кто-то отворачивается, пригибается и закрывается
+// (&weldwatch=shades | hide — всем одно)
+function weldWatchers(welder) {
+  const L = Object.values(chars).filter(o => o !== welder && o.root.visible);
+  for (const o of L) { const f = Q.get('weldwatch');
+    o.weldMode = f === 'shades' || f === 'hide' ? f : Math.random() < 0.5 ? 'shades' : 'hide';
+    if (o.weldMode === 'shades') wait(Math.random() * 0.25).then(() => { if (!shadesOn(o)) o.weldMode = 'hide'; });
+  }
+  return async () => { for (const o of L) { const s = o.weldMode === 'shades'; o.weldMode = null;
+    if (s) wait(0.3 + Math.random() * 0.5).then(() => shadesOff(o)); } };   // сварка кончилась — снимают очки
+}
 async function weldWork(c, ref, q, col, sec) {
   weldLast = T;
   const st = c.st, M = weldMask(c), side = Math.random() < 0.5 ? -1 : 1;
   st.faceHold = Math.atan2(q.x - st.x, q.z - st.z); await wait(0.3);
-  let stopFx = () => {}, unheat = () => {};
+  let stopFx = () => {}, unheat = () => {}, endWatch = () => {};
   try {
     // из кармана: отвернулся вбок, пуф за спиной — маска по дуге прилетает на голову, забрало поднято
     st.turnT = -side * 0.6; await wait(0.22);
@@ -3279,7 +3320,7 @@ async function weldWork(c, ref, q, col, sec) {
     st.handT = 1; M.hold.visible = true; await wait(0.35);
     st.leanT = 0.6; await tween(0.2, k => { M.visor.rotation.x = mix(M.UP, 0, k); }, ease.in);
     st.sqV -= 4; blip(0.5, 0.05);
-    stopFx = weldFx(M); WELD.c = c; WELD.on = true;
+    stopFx = weldFx(M); WELD.c = c; endWatch = weldWatchers(c); WELD.on = true;
     await wait(0.6);                                                   // остальные успевают отвернуться
     unheat = heatPart(ref, col);
     const t0 = T, dur = Math.max(2.6, sec);
@@ -3289,7 +3330,7 @@ async function weldWork(c, ref, q, col, sec) {
     }
   } finally {
     M.arc = false; unheat(); stopFx();
-    await wait(0.45); WELD.on = false;                                 // дуга погасла — можно поворачиваться
+    await wait(0.45); WELD.on = false; endWatch();                     // дуга погасла — можно поворачиваться
     st.leanT = 0; puff(q, 10, 0.5, 0x9aa3ad);                          // дымок над швом
     await tween(0.25, k => { M.visor.rotation.x = mix(0, M.UP, k); }, ease.out);
     st.handT = 0; M.hold.visible = false; await wait(0.25);
@@ -4074,7 +4115,7 @@ function beamOn(c, ref, mode) {
     cone.position.copy(eye); cone.quaternion.setFromUnitVectors(DOWN, dir);
     cone.scale.set(B.rad, L, B.rad);
     spot.position.copy(B.tgt); spot.scale.setScalar(B.rad * (1 + Math.sin(T * 4) * 0.06));
-    B.vis = lerp(B.vis ?? 1, WELD.on && WELD.c !== c ? 0 : 1, 0.15);   // отвернулся от сварки — луч гаснет
+    B.vis = lerp(B.vis ?? 1, WELD.on && WELD.c !== c && c.weldMode !== 'shades' ? 0 : 1, 0.15);   // отвернулся от сварки — луч гаснет
     const bk = B.k * B.vis;
     mC.opacity = 0.3 * bk; mS.opacity = (0.32 + Math.sin(T * 4) * 0.06) * bk; mR.opacity = 0.9 * bk;
     if (!c.st.fly && !(c.rider && T < (c.rider.settle || 0))) c.st.faceHold = Math.atan2(B.tgt.x - c.st.x, B.tgt.z - c.st.z);   // и сам смотрит туда (не в прыжке к креслу)
