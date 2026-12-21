@@ -257,6 +257,13 @@ cargo run --release -- render - gravicad_city_1080p --page city.html --w 1920 --
 cargo run --release -- timeline --repo C:\Users\gravi\Documents\rust\drain_watcher --glb --style matrix --out timeline/out/drain_watcher-matrix.json
 ```
 
+Оригинал (`style=kicad`) — как 3D-вид KiCad / kroute live:
+- маска зелёная, медь под ней светлее (дорожки видны), шелкография белая; цвета деталей переведены с гаммой, как в kroute
+  live, — металл ESP и кнопок серый, а не чёрный; кнопки — серебристый корпус и золотистый толкатель; `&kgreen=0` — как в модели;
+- надписи на чипах: маркировка из моделей гальваники (ESP32, STM32…), а где её нет — название из KiCad, светлой краской
+  на крышке; `&kmark=0` — без надписей. Названия `clawd timeline` пишет рядом с платой: `<версия>.parts.json`;
+- модели, которых нет в библиотеке KiCad, `clawd timeline` подменяет похожими (кнопки TS-1187A → SKQG), чтобы деталь не пропадала.
+
 В index.html стиль выбирается кнопкой «🎨 Стиль ▾» внизу справа или параметром `&style=kicad|cyber|galv|xray|station|matrix`
 при той же ленте: пути к платам берутся из `boards-<стиль>/`. Сцена повторяет 3D-просмотр kroute live (`crates/kroute/src/live.html`):
 - вокруг платы — шар-мир стиля (функции фонов перенесены из live.html как есть): бумага со схемой KiCad, неоновая схема

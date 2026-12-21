@@ -719,6 +719,50 @@ fn here() -> PathBuf {
 }
 
 // ---------------------------------------------------------------- плата в 3D
+// 3D-модели, которых нет в библиотеке KiCad, — похожие замены, чтобы деталь не пропадала с платы
+// (ранние версии drain_watcher ставили кнопки TS-1187A: в KiCad 10 этого .step нет — кнопки исчезали)
+const MODEL_SUBST: [(&str, &str); 1] = [("SW_Push_1P1T_XKB_TS-1187A", "SW_SPST_SKQG_WithoutStem")];
+fn kicad_3d_dir() -> Option<PathBuf> {
+    if let Ok(d) = std::env::var("KICAD10_3DMODEL_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    let d = PathBuf::from(r"C:\Program Files\KiCad\10.0\share\kicad\3dmodels");
+    d.exists().then_some(d)
+}
+fn substitute_models(pcb: &Path) {
+    let (Ok(text), Some(dir)) = (std::fs::read_to_string(pcb), kicad_3d_dir()) else { return };
+    let mut out = text.clone();
+    for (from, to) in MODEL_SUBST {
+        if !out.contains(from) {
+            continue;
+        }
+        let missing = std::fs::read_dir(&dir).ok().map_or(true, |it| {
+            !it.flatten().any(|e| std::fs::read_dir(e.path()).ok().is_some_and(|mut f| f.any(|x| x.is_ok_and(|x| x.file_name().to_string_lossy().starts_with(from)))))
+        });
+        if missing {
+            out = out.replace(from, to);
+        }
+    }
+    if out != text {
+        let _ = std::fs::write(pcb, out);
+    }
+}
+// названия микросхем этой версии (U2 → INA228): сцена печатает их на корпусах, где у модели нет своей маркировки
+fn part_values(repo: &str, hash: &str, pcb: &str, dst: &Path) {
+    if dst.exists() {
+        return;
+    }
+    let Ok(o) = Command::new("git").args(["-C", repo, "show", &format!("{}:{}", hash, pcb.replace('\\', "/"))]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return };
+    let text = String::from_utf8_lossy(&o.stdout);
+    let re = Regex::new(r#"(?s)\(property "Reference" "((?:U|Q|MK)\d+)".*?\(property "Value" "([^"]*)""#).unwrap();
+    let mut m = Map::new();
+    for cap in re.captures_iter(&text) {
+        m.entry(cap[1].to_string()).or_insert(Value::from(cap[2].to_string()));
+    }
+    if !m.is_empty() {
+        let _ = std::fs::write(dst, Value::Object(m).to_string());
+    }
+}
 fn board_glbs(repo: &str, pcb: &str, commits: &mut [Obj], outdir: &Path, kroute: &str, style: &str) -> Result<(), String> {
     std::fs::create_dir_all(outdir).map_err(|e| format!("{}: {}", outdir.display(), e))?;
     let proj = match pcb.rfind(['/', '\\']) {
@@ -733,6 +777,7 @@ fn board_glbs(repo: &str, pcb: &str, commits: &mut [Obj], outdir: &Path, kroute:
         let short = vs(&c["short"]).to_string();
         let dst = outdir.join(format!("{}.glb", short));
         c.insert("glb".into(), Value::from(relpath(&dst, &here).replace('\\', "/")));
+        part_values(repo, vs(&c["hash"]), pcb, &outdir.join(format!("{}.parts.json", short)));
         if dst.exists() {
             continue;
         }
@@ -764,6 +809,7 @@ fn board_glbs(repo: &str, pcb: &str, commits: &mut [Obj], outdir: &Path, kroute:
                 return Err(format!("tar завершился с кодом {:?}", st.code()));
             }
             let src = tmp.join(pcb);
+            substitute_models(&src);
             let r = Command::new(kroute)
                 .arg("glb")
                 .arg(&src)
