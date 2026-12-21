@@ -2936,19 +2936,19 @@ function tlHud() {
 }
 // цвета верхней панели и подписи событий — под стиль сцены (как кнопки куба и переключатель стиля)
 // bg — подложка, st — обводка букв, lab/txt/dim — подписи, текст, серое; ok/mid/low — полоски лимитов; off — пустой сегмент;
-// tok/day — счётчики; mono — цвета видов событий в один тон стиля (по яркости исходного)
+// tok/day — счётчики, tokU — буква K/M/B у токенов; mono — цвета видов событий в один тон стиля (по яркости исходного)
 const HUD = Object.assign({bg: 'rgba(8,10,24,.78)', st: 'rgba(8,10,24,.85)', lab: '#e8ecff', txt: '#eef0fa', dim: '#8a90b0', ok: '#5be37d', mid: '#ffd36e', low: '#ff5f6d',
-  off: '#2a2f4a', tok: '#7fd3ff', tokL: '#9aa3c7', day: '#ffb25b', ff: '#ffd36e', mono: null}, {
+  off: '#2a2f4a', tok: '#7fd3ff', tokU: '#ffd36e', tokL: '#9aa3c7', day: '#ffb25b', ff: '#ffd36e', mono: null}, {
   xray:    {bg: 'rgba(12,15,19,.8)', st: 'rgba(8,10,13,.9)', lab: '#dfe8f2', txt: '#eef4fa', dim: '#7f8a96', ok: '#dfe8f2', mid: '#a3aebb', low: '#6c7682',
-            off: '#262c33', tok: '#eef4fa', tokL: '#8f99a4', day: '#ffffff', ff: '#ffffff', mono: [[0x8f, 0x99, 0xa4], [0xf4, 0xf8, 0xfc]]},
+            off: '#262c33', tok: '#eef4fa', tokU: '#8f99a4', tokL: '#8f99a4', day: '#ffffff', ff: '#ffffff', mono: [[0x8f, 0x99, 0xa4], [0xf4, 0xf8, 0xfc]]},
   cyber:   {bg: 'rgba(26,8,48,.82)', st: 'rgba(18,4,34,.9)', lab: '#ff3ccd', txt: '#f6eaff', dim: '#a27cc4', ok: '#5fe8ff', mid: '#ff3ccd', low: '#ff4d6d',
-            off: '#2e1248', tok: '#ff3ccd', tokL: '#a27cc4', day: '#5fe8ff', ff: '#ff3ccd'},
+            off: '#2e1248', tok: '#ff3ccd', tokU: '#fff35c', tokL: '#a27cc4', day: '#5fe8ff', ff: '#ff3ccd'},
   galv:    {bg: 'rgba(38,42,48,.82)', st: 'rgba(24,27,31,.9)', lab: '#e9edf2', txt: '#f2f4f7', dim: '#9aa1aa', ok: '#e6b84a', mid: '#c9874a', low: '#b4503a',
-            off: '#3a3f46', tok: '#f6e2a6', tokL: '#9aa1aa', day: '#e6b84a', ff: '#e6b84a'},
+            off: '#3a3f46', tok: '#f6e2a6', tokU: '#c9874a', tokL: '#9aa1aa', day: '#e6b84a', ff: '#e6b84a'},
   station: {bg: 'rgba(32,34,38,.85)', st: 'rgba(20,21,24,.9)', lab: '#ffe8a5', txt: '#fff4d8', dim: '#b4b9c0', ok: '#ffd27a', mid: '#ff9a3c', low: '#ff4d3d',
-            off: '#3c4046', tok: '#ffd27a', tokL: '#b4b9c0', day: '#ffe8a5', ff: '#ffd27a'},
+            off: '#3c4046', tok: '#ffd27a', tokU: '#ff9a3c', tokL: '#b4b9c0', day: '#ffe8a5', ff: '#ffd27a'},
   matrix:  {bg: 'rgba(0,10,4,.86)', st: 'rgba(0,6,2,.92)', lab: '#3cff78', txt: '#c8ffd4', dim: '#1f8a44', ok: '#3cff78', mid: '#a8ff3c', low: '#1f8a44',
-            off: '#0a2a14', tok: '#3cff78', tokL: '#1f8a44', day: '#c8ffd4', ff: '#3cff78', mono: [[0x1f, 0x8a, 0x44], [0xc8, 0xff, 0xd4]]},
+            off: '#0a2a14', tok: '#3cff78', tokU: '#c8ffd4', tokL: '#1f8a44', day: '#c8ffd4', ff: '#3cff78', mono: [[0x1f, 0x8a, 0x44], [0xc8, 0xff, 0xd4]]},
 }[STYLE] || {});
 // цвет вида события в стиле: в одноцветных стилях — оттенок по яркости исходного цвета
 function hudKind(c) {
@@ -3631,6 +3631,13 @@ function tlStatsAt(ms) {
   return {tok: P.cum[lo] + f * (d.tokens || 0), streak: P.streak[lo]};
 }
 const fmtTok = v => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(Math.round(v));
+// число токенов кусками для рисования: буква K/M/B отдельно — своим цветом и через полпробела, чтобы B не сливалась с 8
+const tokSegs = (v, cNum, cUnit) => { const t = fmtTok(v), u = /[KMB]$/.test(t) ? t.slice(-1) : '';
+  return u ? [[t.slice(0, -1), cNum], [u, cUnit, 0.5]] : [[t, cNum]]; };
+// рисует куски [текст, цвет, отступ в пробелах] подряд; draw(t, x) — сама отрисовка; возвращает x после последнего
+function drawSegs(g, segs, x, draw) { const sp = g.measureText(' ').width;
+  for (const [t, c, pad] of segs) { x += (pad || 0) * sp; g.fillStyle = c; draw(t, x); x += g.measureText(t).width; }
+  return x; }
 function tlTop() {
   if (!TL.clock) return;
   if (!TL.top) {
@@ -3661,7 +3668,7 @@ function tlTop() {
   if (st) {                                                   // токены Claude набегают по ходу истории, рядом — стрик дней подряд
     TL.tokShow = TL.tokShow == null || TL.ff ? st.tok : TL.tokShow + (st.tok - TL.tokShow) * 0.35;
     g.font = `bold ${fs * 0.8}px ui-monospace, monospace`;
-    label('TOK', HUD.tokL); label(fmtTok(TL.tokShow), HUD.tok);
+    label('TOK', HUD.tokL); x = drawSegs(g, tokSegs(TL.tokShow, HUD.tok, HUD.tokU), x, text) + 10 * s;
     if (st.streak > 1) { x += 8 * s; label('DAY', HUD.tokL); label(String(st.streak), HUD.day); }
     g.font = `bold ${fs}px ui-monospace, monospace`;
   }
@@ -3823,17 +3830,17 @@ async function playTimeline() {
 // &credits=0 — без титров, &credits=15 — держать 15 с
 // палитра титров по стилю: фон, рамка, заголовок, подписи, оси, ступени клеток (пусто → максимум), обводка дней проекта
 const CRED = Object.assign({bg: 'rgba(8,10,24,.96)', edge: '#2a2f4a', title: '#eef0fa', sub: '#9aa3c7', axis: '#6b7396',
-  shades: ['#1c2140', '#1f4d3a', '#2e7d4f', '#4cb86a', '#8ef59b'], mark: '#ffd36e'}, {
+  shades: ['#1c2140', '#1f4d3a', '#2e7d4f', '#4cb86a', '#8ef59b'], mark: '#ffd36e', unit: '#7fd3ff'}, {
   xray:    {bg: 'rgba(10,13,17,.95)', edge: '#3a434d', title: '#eef4fa', sub: '#8f99a4', axis: '#6c7682',
-            shades: ['#1a2027', '#3a444f', '#66717d', '#a3aebb', '#f4f8fc'], mark: '#ffffff'},
+            shades: ['#1a2027', '#3a444f', '#66717d', '#a3aebb', '#f4f8fc'], mark: '#ffffff', unit: '#8f99a4'},
   cyber:   {bg: 'rgba(20,4,40,.95)', edge: '#ff3ccd', title: '#f6eaff', sub: '#a27cc4', axis: '#7a5a9c',
-            shades: ['#2a0e46', '#4a1a7a', '#8a2bb0', '#ff3ccd', '#5fe8ff'], mark: '#fff35c'},
+            shades: ['#2a0e46', '#4a1a7a', '#8a2bb0', '#ff3ccd', '#5fe8ff'], mark: '#fff35c', unit: '#ff3ccd'},
   galv:    {bg: 'rgba(30,33,38,.95)', edge: '#6a7079', title: '#f2f4f7', sub: '#9aa1aa', axis: '#7a8089',
-            shades: ['#2c3036', '#5a4a34', '#8f6a3a', '#c9874a', '#f6e2a6'], mark: '#e9edf2'},
+            shades: ['#2c3036', '#5a4a34', '#8f6a3a', '#c9874a', '#f6e2a6'], mark: '#e9edf2', unit: '#e6b84a'},
   station: {bg: 'rgba(28,30,34,.95)', edge: '#5a5e66', title: '#fff4d8', sub: '#b4b9c0', axis: '#8a8f97',
-            shades: ['#2e3136', '#5c4424', '#a0601e', '#ff9a3c', '#ffe8a5'], mark: '#fff4d8'},
+            shades: ['#2e3136', '#5c4424', '#a0601e', '#ff9a3c', '#ffe8a5'], mark: '#fff4d8', unit: '#ff9a3c'},
   matrix:  {bg: 'rgba(0,8,3,.96)', edge: '#1f8a44', title: '#c8ffd4', sub: '#1f8a44', axis: '#17662f',
-            shades: ['#06180c', '#0d3a1c', '#17662f', '#2fbf5c', '#a8ffbe'], mark: '#c8ffd4'},
+            shades: ['#06180c', '#0d3a1c', '#17662f', '#2fbf5c', '#a8ffbe'], mark: '#c8ffd4', unit: '#3cff78'},
 }[STYLE] || {});
 async function tlCredits(sec) {
   const P = tlStatsPrep(); if (!P) return;
@@ -3868,13 +3875,14 @@ async function tlCredits(sec) {
   ['MON', '', 'WED', '', 'FRI', '', 'SUN'].forEach((t, i) => { g.fillStyle = CRED.axis; g.font = `18px ${F}`; g.textAlign = 'right'; g.fillText(t, X0 - 12, Y0 + i * (sz + gap) + 2); });
   g.textAlign = 'left';
   // итоги
-  const rows = [['TOKENS', fmtTok(S.totalTokens)], ['SESSIONS', String(S.sessions)], ['LONGEST STREAK', S.longestStreak + ' days'],
+  const tk = v => tokSegs(v, CRED.title, CRED.unit);
+  const rows = [['TOKENS', tk(S.totalTokens)], ['SESSIONS', String(S.sessions)], ['LONGEST STREAK', S.longestStreak + ' days'],
     ['MOST ACTIVE', S.mostActiveDay], ['FAVORITE', String(S.favoriteModel || '').replace(/^claude-/, '')],
-    ['IN / OUT', fmtTok(S.tokens.inputTokens) + ' / ' + fmtTok(S.tokens.outputTokens)]];
+    ['IN / OUT', [...tk(S.tokens.inputTokens), [' / ', CRED.title], ...tk(S.tokens.outputTokens)]]];
   const Y1 = Y0 + 7 * (sz + gap) + 50;
   rows.forEach(([k, v], i) => { const cx = 100 + (i % 3) * 470, cy = Y1 + Math.floor(i / 3) * 110;
     g.fillStyle = CRED.sub; g.font = `24px ${F}`; g.fillText(k, cx, cy);
-    g.fillStyle = CRED.title; g.font = `bold 42px ${F}`; g.fillText(v, cx, cy + 34); });
+    g.font = `bold 42px ${F}`; drawSegs(g, Array.isArray(v) ? v : [[v, CRED.title]], cx, (t, x) => g.fillText(t, x, cy + 34)); });
   g.fillStyle = CRED.axis; g.font = `20px ${F}`;
   g.fillText('▢ outlined — days of ' + (TL.data.project || 'this project'), 100, Math.min(820, Y1 + 220));
   const base = g.getImageData(0, 0, cv.width, cv.height);
