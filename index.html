@@ -2019,7 +2019,8 @@ function makeVan() {   // создаётся при первом вызове: �
   const BC = {galv: [0xe6b84a, 0x8a6418], cyber: [0xff3ccd, 0x5a0a48], xray: [0xffffff, 0x8f99a4], matrix: [0x3cff78, 0x0a2a14], station: [0xff9a3c, 0x6a3a10]}[STYLE] || [0x7a2ee6, 0x3a1080];
   for (const s of [1, -1]) { const tx = makeText('BFS', {px: 0.55, depth: 0.3, color: BC[0], shade: BC[1]});
     tx.traverse(o => { o.userData.mx = 1; });
-    tx.position.set(cx, 2.4, s * (CW / 2 + 0.25)); tx.rotation.y = s > 0 ? 0 : Math.PI; V.g.add(tx); }
+    // объёмная тень букв уходит назад на 0,29 — держим её целиком снаружи борта, без мерцания
+    tx.position.set(cx, 2.4, s * (CW / 2 + 0.45)); tx.rotation.y = s > 0 ? 0 : Math.PI; V.g.add(tx); }
   // задние двери на петлях по краям
   V.doors = [1, -1].map(s => { const d = new THREE.Group(); d.position.set(cx - CL / 2, 0.5, s * CW / 2); V.g.add(d);
     add(0.3, CH - 0.9, CW / 2, mBody, -0.15, (CH - 0.9) / 2, -s * CW / 4, d); add(0.1, 0.6, CW / 2 - 0.6, mRed, -0.32, 1.0, -s * CW / 4, d);
