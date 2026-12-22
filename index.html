@@ -2609,6 +2609,7 @@ function makeChar(name, kind, x0) {
       if (d < (last ? 0.25 : 0.9)) { if (last) st.nav = null; else nv.i++; }
       else { const v = Math.min(nv.speed, last ? d * 4 + 1 : nv.speed) * slow; wx = dx / d * v; wz = dz / d * v; }
     }
+    if (st.dodge) { if (T > st.dodge.t1) st.dodge = null; else { wx = st.dodge.vx; wz = st.dodge.vz; } }   // шарахается от искр болгарки
     st.vx = lerp(st.vx, wx, dt * 12); st.vz = lerp(st.vz, wz, dt * 12);
     const sp = Math.hypot(st.vx, st.vz);
     if (st.fly) { if (sp > 1) st.face = Math.atan2(st.vx, st.vz); }      // летит — позицию ведёт act.fly
@@ -2619,7 +2620,8 @@ function makeChar(name, kind, x0) {
       let hitChar = false;
       const apart = (x, z) => bumps(c, x, z).every(o =>
         Math.hypot(x - o.st.x, z - o.st.z) > Math.hypot(st.x - o.st.x, st.z - o.st.z) || !(hitChar = true));
-      const can = (x, z) => (st.nav || cellCost(x, z) < Infinity) && floorAt(x, z) <= st.y + 0.8 && apart(x, z);
+      const can = (x, z) => (st.nav || st.dodge || cellCost(x, z) < Infinity) && floorAt(x, z) <= st.y + (st.dodge ? 4 : 0.8) && apart(x, z)
+        && (!st.dodge || cellOf(x, z) >= 0);                              // от искр — но не за край платы
       const x0 = st.x, z0 = st.z;
       if (can(nx, nz)) { st.x = nx; st.z = nz; }
       else if (can(nx, st.z)) { st.x = nx; st.vz = 0; }
@@ -2637,6 +2639,7 @@ function makeChar(name, kind, x0) {
         if (fa > st.y + 0.3) { st.pre = 0.06; st.jumpH = fa - st.y + 1.2; }
       }
       if (sp > 1) st.face = Math.atan2(st.vx, st.vz);
+      if (st.dodge && st.dodge.back) st.face = Math.atan2(-st.vx, -st.vz);   // отбросило — летит спиной вперёд, лицом к искрам
     } else st.x = Math.max(-100, Math.min(100, st.x + st.vx * dt));
     const fl = floorAt(st.x, st.z);
     const run = Math.min(1, sp / 5);
@@ -2672,10 +2675,11 @@ function makeChar(name, kind, x0) {
       l.position.y = c.legH + lift * (st.ground ? 1 : 0);
       l.scale.y = 1 - st.crouch * 0.7 + (st.ground ? 0 : 0.15);
     });
-    st.armsUp = lerp(st.armsUp, Math.max(st.armsUpT, (st.avert || 0) * 0.85), dt * 12);   // от сварки — руки к лицу
+    st.armsUp = lerp(st.armsUp, Math.max(st.armsUpT, (st.avert || 0) * 0.85, st.dodge ? 1 : 0), dt * 12);   // от сварки — руки к лицу, от искр — вверх
     c.arms.forEach((a, i) => {
       const u = st.armsUp, sx = Math.sign(c.armX[i]);
-      a.position.y = (c.armY + run * Math.sin(st.phase + i * Math.PI) * 0.18 + (st.ground ? 0 : 0.3)) * (1 - u) + (c.bodyH + 0.45) * u;
+      a.position.y = (c.armY + run * Math.sin(st.phase + i * Math.PI) * 0.18 + (st.ground ? 0 : 0.3)) * (1 - u) + (c.bodyH + 0.45) * u
+        + (st.dodge ? Math.sin(T * 24 + i * Math.PI) * 0.55 : 0);      // воу-воу-воу: машет руками
       a.position.x = mix(c.armX[i], sx * 2.3, u);
       if (i === 1) { st.hand = lerp(st.hand || 0, st.handT || 0, dt * 10); a.position.z = st.hand * 1.6; a.position.y += st.hand * 1.1; }
     });
@@ -2690,6 +2694,8 @@ function makeChar(name, kind, x0) {
     st.lie = lerp(st.lie || 0, st.lieT || 0, dt * 5);
     if (st.lie > 0.001 || c.squash.rotation.x) { const L = SLEEP_FIT[c.kind] || SLEEP_FIT.clawd;
       c.squash.rotation.x = -st.lie * Math.PI / 2; c.squash.position.set(0, st.lie * L.D / 2, st.lie * (c.legH + c.bodyH) / 2); }
+    st.tumble = lerp(st.tumble || 0, st.dodge && st.dodge.back ? 1 : 0, dt * 8);   // кувыркается, пока отбрасывает
+    if (st.tumble > 0.001 || c.squash.rotation.z) c.squash.rotation.z = st.tumble > 0.001 ? st.tumble * Math.sin(T * 15) * 0.4 : 0;
     c.root.position.set(st.x, st.y, st.z);
     st.turn = lerp(st.turn, st.turnT, dt * 10);
     // сварка рядом: отвернуться от дуги и зажмуриться, чтобы не испортить глаза
@@ -3157,7 +3163,9 @@ async function tlBeamWork(c, ref, mode, sec) {
   const bx = BOARD.parts[ref].box, q = bx.getCenter(V3()); q.y = bx.max.y + 0.3;
   const col = (BEAM_COL[mode] || BEAM_COL.clawd)[2], t0 = T;
   const isC = c.kind === 'clawd' || c === chars.clawd;
+  if (isC && Q.get('grind') === '1' && grindPick(c, q)) return grindWork(c, ref, q, sec);
   if (isC && weldPick(c, q)) return weldWork(c, ref, q, col, sec);
+  if (isC && grindPick(c, q)) return grindWork(c, ref, q, sec);
   beamOn(c, ref, mode);
   c.st.squint = mode !== 'fix';
   if (isC) beaconOn(c);
@@ -3303,7 +3311,7 @@ function weldWatchers(welder) {
     if (s) wait(0.3 + Math.random() * 0.5).then(() => shadesOff(o)); } };   // сварка кончилась — снимают очки
 }
 async function weldWork(c, ref, q, col, sec) {
-  weldLast = T;
+  weldLast = T; WELD.light.color.set(0xdcefff);
   const st = c.st, M = weldMask(c), side = Math.random() < 0.5 ? -1 : 1;
   st.faceHold = Math.atan2(q.x - st.x, q.z - st.z); await wait(0.3);
   let stopFx = () => {}, unheat = () => {}, endWatch = () => {};
@@ -3341,6 +3349,163 @@ async function weldWork(c, ref, q, col, sec) {
       M.g.scale.setScalar(Math.max(0.03, 1 - ease.in(k))); M.g.rotation.y = side * 2.4 * k; }, ease.lin);
     puff(c.bodyG.localToWorld(to.clone()), 8, 0.45); M.dispose();
     st.turnT = 0; st.faceHold = null; WELD.c = null;
+  }
+}
+// ---------- болгарка (редко, вместо луча): Клод достаёт из кармана болгарку и шлифует деталь — сноп искр
+// летит через всю сцену. Кто оказался на линии огня, кричит «WOA!» и либо убегает вбок, либо его отбрасывает
+// кувырком. &grind=1 — всегда, &grind=0 — никогда, &grindp=0.15 — вероятность; &grindhit=0.7 — шанс, что Клод
+// повернётся так, чтобы искры полетели в кого-то; &grindreact=run | fly — всем одна реакция.
+// Сварка и болгарка делят один таймер: редкое действие — не чаще раза в минуту мультика.
+const GRIND = {on: false, c: null, p: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), range: 80};
+function grindPick(c, q) {
+  const w = Q.get('grind');
+  if (w === '0' || c.sky || c.perch || c.st.fly || !c.root.visible || !BOARD.grid) return false;
+  if (Math.hypot(q.x - c.st.x, q.z - c.st.z) > 16) return false;
+  if (w === '1') return true;
+  if (T - weldLast < 60) return false;
+  return Math.random() < +(Q.get('grindp') || 0.15);
+}
+// болгарка в правой руке: корпус-мотор, чёрная рукоять сзади, редуктор спереди, диск в кожухе; tip — где диск касается детали
+function grinderTool(c) {
+  const L = col => new THREE.MeshLambertMaterial({color: col});
+  const g = new THREE.Group(), add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
+  const arm = c.arms[1]; g.position.set(0, 0.2, 1.4); g.rotation.set(0.35, -0.35, 0); arm.add(g);
+  add(g, 1.0, 1.0, 2.6, L(0x3f6f8c), 0, 0, 0.6);                         // мотор
+  add(g, 1.05, 0.25, 1.6, L(0x2a2f36), 0, 0.55, 0.6);                    // вентиляционная полоса
+  add(g, 0.8, 0.8, 1.3, L(0x1d1f24), 0, 0, -1.2);                       // рукоять
+  add(g, 1.2, 1.1, 1.0, L(0x9aa0a8), 0, 0, 2.3);                         // редуктор
+  add(g, 0.35, 0.35, 1.4, L(0x1d1f24), 0.9, 0.1, 2.3).rotation.y = Math.PI / 2;   // боковая ручка
+  const disc = new THREE.Group(); disc.position.set(0, -0.9, 2.5); g.add(disc);
+  const dm = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.14, 18), L(0x5d6168)); dm.rotation.z = Math.PI / 2; disc.add(dm);
+  add(disc, 0.18, 0.5, 0.5, L(0xd8dde3), 0, 0, 0);                       // гайка
+  add(disc, 0.2, 0.25, 1.0, L(0xe2b23a), 0, 0.75, 0);                    // наклейка — видно, что крутится
+  add(g, 0.5, 0.25, 2.2, L(0x7d838b), 0, 0.15, 2.5);                     // кожух сверху
+  add(g, 0.5, 1.4, 0.25, L(0x7d838b), 0, -0.5, 1.4);
+  const tip = new THREE.Object3D(); tip.position.set(0, -2.2, 2.6); g.add(tip);
+  g.traverse(o => { o.userData.mx = 1; }); g.scale.setScalar(0.01);
+  return {g, disc, tip, dispose: () => arm.remove(g)};
+}
+// сноп искр: тысяча раскалённых чёрточек по направлению GRIND.dir, низко над платой, со скачками по ней;
+// свет у диска и визг мотора. Возвращает stop
+function grindFx(G) {
+  const N = 1400, geo = new THREE.BoxGeometry(0.3, 0.3, 1);
+  const mk = col => { const m = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({color: col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}), N);
+    m.count = 0; m.frustumCulled = false; m.renderOrder = 8; m.userData.mx = 1; scene.add(m); return m; };
+  const layers = [mk(0xfff4c2), mk(0xffb347), mk(0xff6a1a)], L = layers.map(() => []);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({map: WELD_TEX, color: 0xffb060, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending}));
+  glow.renderOrder = 9; glow.userData.mx = 1; scene.add(glow);
+  WELD.light.color.set(0xff9a40);
+  const M4 = new THREE.Matrix4(), Qn = new THREE.Quaternion(), Z = V3(0, 0, 1), sc = V3(1, 1, 1), v1 = V3(), side = V3();
+  let live = true, lt = T, f = 0, nb = 0, acc = 0;
+  const step = () => {
+    const dt = Math.min(0.05, Math.max(0, T - lt)); lt = T;
+    G.tip.getWorldPosition(GRIND.p);
+    G.disc.rotation.x -= dt * (G.on ? 60 : f * 25);                        // диск крутится (и выбегает после)
+    f = G.on ? lerp(f, 1, dt * 10) : f * Math.pow(0.05, dt);
+    const p = GRIND.p, d = GRIND.dir; side.set(-d.z, 0, d.x);
+    glow.position.copy(p); glow.scale.setScalar(3 + f * 5 * (0.8 + Math.random() * 0.4)); glow.material.opacity = 0.9 * f;
+    WELD.light.position.copy(p).y += 1.2; WELD.light.intensity = 2.2 * f * (0.8 + Math.random() * 0.4);
+    if (G.on) {
+      acc += dt * 1100;                                                    // ~1100 искр в секунду
+      for (; acc >= 1; acc--) { const k = Math.floor(Math.random() * 3); if (L[k].length >= N) continue;
+        const sp = 40 + Math.random() * 45, a = (Math.random() - 0.5) * 2 * (0.06 + Math.random() * 0.16);   // узкий веер
+        const vx = d.x * Math.cos(a) + side.x * Math.sin(a), vz = d.z * Math.cos(a) + side.z * Math.sin(a);
+        L[k].push({p: p.clone(), v: V3(vx * sp, 1 + Math.random() * 7, vz * sp), t: 0, life: 0.9 + Math.random() * 1.1}); }
+      if (T > nb) { blip(3.6 + Math.random() * 0.4, 0.045); nb = T + 0.035; }   // визг диска
+    }
+    layers.forEach((m, k) => { const A = L[k]; let n = 0;
+      for (let i = A.length - 1; i >= 0; i--) { const s = A[i]; s.t += dt;
+        if (s.t > s.life) { A[i] = A[A.length - 1]; A.pop(); continue; }
+        s.v.y -= 22 * dt; s.p.addScaledVector(s.v, dt);
+        const fy = floorAt(s.p.x, s.p.z);
+        if (s.p.y < fy + 0.1 && s.v.y < 0) { s.p.y = fy + 0.1; s.v.y *= -0.45; s.v.x *= 0.75; s.v.z *= 0.75; }   // скачут по плате
+        const spd = s.v.length(), fade = 1 - s.t / s.life;
+        Qn.setFromUnitVectors(Z, v1.copy(s.v).divideScalar(spd || 1));
+        sc.set(0.4 + 0.6 * fade, 0.4 + 0.6 * fade, Math.max(0.4, spd * 0.06) * fade);            // чёрточка — след за время кадра
+        M4.compose(s.p, Qn, sc); m.setMatrixAt(n++, M4); }
+      m.count = n; m.instanceMatrix.needsUpdate = true; });
+    if (!live && f < 0.01 && L.every(A => !A.length)) {
+      layers.forEach(m => { scene.remove(m); m.material.dispose(); }); geo.dispose();
+      scene.remove(glow); glow.material.dispose(); WELD.light.intensity = 0; WELD.light.color.set(0xdcefff); return;
+    }
+    sceneRAF(step);
+  };
+  step();
+  return () => { live = false; G.on = false; };
+}
+// «WOA!» над головой: облачко на секунду и три падающих писка
+async function grindYelp(c) {
+  for (let i = 0; i < 3; i++) { blip(2.2 - i * 0.35, 0.07); c.st.sqV += 3; await wait(0.09); }
+  if (c.kind === 'octo' && Q.get('octosay') !== '1') return;
+  const g = makeBubble('WOA!'), S = 2; g.scale.setScalar(0.001); scene.add(g);
+  let live = true;
+  const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
+  follow();
+  await tween(0.18, k => g.scale.setScalar(Math.max(0.001, S * ease.back(k))), ease.lin);
+  await wait(0.9);
+  await tween(0.15, k => g.scale.setScalar(Math.max(0.001, S * (1 - k))), ease.in);
+  live = false; scene.remove(g);
+}
+// кто на линии искр: впереди по GRIND.dir и не дальше полосы веера (с запасом на свой размер)
+function grindInLine(o) {
+  const d = GRIND.dir, rx = o.st.x - GRIND.p.x, rz = o.st.z - GRIND.p.z;
+  const along = rx * d.x + rz * d.z, perp = rx * -d.z + rz * d.x;
+  return along > 3 && along < GRIND.range && Math.abs(perp) < 2.5 + along * 0.14 + o.hw ? perp : null;
+}
+// реакция: run — убегает вбок из-под искр, машет руками; fly — искрами отбрасывает назад кувырком, сзади дымок
+function grindReact(o) {
+  const st = o.st, perp = grindInLine(o); if (perp == null) return;
+  o.grindT = T + 2.2; o.wake && o.wake();
+  const f = Q.get('grindreact'), mode = f === 'run' || f === 'fly' ? f : Math.random() < 0.5 ? 'run' : 'fly';
+  const d = GRIND.dir, s = perp >= 0 ? 1 : -1, sx = -d.z * s, sz = d.x * s;
+  grindYelp(o);
+  if (mode === 'run') { st.dodge = {vx: sx * 17 + d.x * 4, vz: sz * 17 + d.z * 4, t1: T + 1.5}; if (st.ground) { st.vy = 7; st.ground = false; st.pre = 0; } }
+  else {
+    st.dodge = {vx: d.x * 24 + sx * 6, vz: d.z * 24 + sz * 6, t1: T + 1.1, back: true};
+    st.vx = st.dodge.vx; st.vz = st.dodge.vz;
+    if (st.ground) { st.vy = 16; st.ground = false; st.pre = 0; }
+    const smoke = async () => { for (let i = 0; i < 4; i++) { puff(V3(st.x - d.x * 1.5, st.y + 2, st.z - d.z * 1.5), 3, 0.35, 0x55595f); await wait(0.15); } };
+    smoke();
+  }
+}
+async function grindWork(c, ref, q, sec) {
+  weldLast = T;
+  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, G = grinderTool(c);
+  // повернуться так, чтобы искры полетели вбок — иногда прямо в кого-то из своих
+  const others = Object.values(chars).filter(o => o !== c && o.root.visible && !o.sky && !o.perch && !o.st.fly
+    && Math.hypot(o.st.x - c.st.x, o.st.z - c.st.z) > 8 && Math.hypot(o.st.x - c.st.x, o.st.z - c.st.z) < GRIND.range - 10);
+  const hit = others.length && Math.random() < +(Q.get('grindhit') ?? 0.7) ? others[Math.floor(Math.random() * others.length)] : null;
+  let a0;                                                              // курс искр
+  if (hit) { a0 = Math.atan2(hit.st.x - st.x, hit.st.z - st.z); st.faceHold = a0 - side * Math.PI / 2; }
+  else { const f = Math.atan2(q.x - st.x, q.z - st.z); st.faceHold = f; a0 = f + side * Math.PI / 2; }
+  await wait(0.35);
+  let stopFx = () => {}, unheat = () => {};
+  try {
+    // из кармана: отвернулся, пуф за спиной — болгарка вырастает в руке
+    st.turnT = -side * 0.6; puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 8, 0.45); await wait(0.25);
+    st.turnT = 0; st.handT = 1;
+    await tween(0.35, k => G.g.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin);
+    st.sqV -= 4; blip(1.1, 0.04); st.squint = true; await wait(0.3);
+    // пуск: диск раскручивается вхолостую, потом — к детали
+    stopFx = grindFx(G); for (let i = 0; i < 6; i++) { blip(1.5 + i * 0.4, 0.05); await wait(0.06); }
+    st.leanT = 0.7; await wait(0.25);
+    GRIND.c = c; GRIND.on = true; unheat = heatPart(ref, 0xff8a2a);
+    const t0 = T, dur = Math.max(3, sec);
+    while (T - t0 < dur) {                                             // шлифует заходами, сноп чуть гуляет
+      G.on = true; const tb = T, len = 1.1 + Math.random() * 0.9;
+      while (T - tb < len) { const a = a0 + Math.sin(T * 1.7) * 0.12;
+        GRIND.dir.set(Math.sin(a), 0, Math.cos(a)); st.sqV += 0.4;
+        for (const o of Object.values(chars)) if (o !== c && o.root.visible && !o.sky && !o.perch && !o.st.fly && !(o.grindT > T)) grindReact(o);
+        await wait(1 / 30); }
+      G.on = false; await wait(0.3 + Math.random() * 0.35);
+    }
+  } finally {
+    G.on = false; GRIND.on = false; unheat(); stopFx(); st.squint = false;
+    st.leanT = 0; puff(q, 12, 0.5, 0x8a8f96);                          // пыль от шлифовки
+    await wait(0.6);
+    await tween(0.25, k => G.g.scale.setScalar(Math.max(0.01, 1 - ease.in(k))), ease.lin);
+    puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 8, 0.45);         // обратно в карман
+    G.dispose(); st.handT = 0; st.faceHold = null; GRIND.c = null;
   }
 }
 async function tlWork(c, n = 3) {
