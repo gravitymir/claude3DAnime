@@ -2154,6 +2154,7 @@ const chars = {};
 let liftSeq = 0;
 // сварка Клода (weldWork): пока горит дуга, все остальные с глазами отворачиваются от точки p и жмурятся.
 // Свет дуги заведён сразу (интенсивность 0), чтобы шейдеры не пересобирались посреди ролика
+const SHAKE = {a: 0};                                                  // тряска кадра, в единицах сцены
 const WELD = {on: false, c: null, p: new THREE.Vector3(), light: new THREE.PointLight(0xdcefff, 0, 90, 1)};
 scene.add(WELD.light);
 function makeChar(name, kind, x0) {
@@ -2675,13 +2676,15 @@ function makeChar(name, kind, x0) {
       l.position.y = c.legH + lift * (st.ground ? 1 : 0);
       l.scale.y = 1 - st.crouch * 0.7 + (st.ground ? 0 : 0.15);
     });
-    st.armsUp = lerp(st.armsUp, Math.max(st.armsUpT, (st.avert || 0) * 0.85, st.dodge ? 1 : 0), dt * 12);   // от сварки — руки к лицу, от искр — вверх
+    const flail = st.dodge || st.flailT > T;                          // машет руками: шарахнулся, кашляет, трясёт
+    st.armsUp = lerp(st.armsUp, Math.max(st.armsUpT, (st.avert || 0) * 0.85, flail ? 1 : 0), dt * 12);   // от сварки — руки к лицу, от искр — вверх
     c.arms.forEach((a, i) => {
       const u = st.armsUp, sx = Math.sign(c.armX[i]);
       a.position.y = (c.armY + run * Math.sin(st.phase + i * Math.PI) * 0.18 + (st.ground ? 0 : 0.3)) * (1 - u) + (c.bodyH + 0.45) * u
-        + (st.dodge ? Math.sin(T * 24 + i * Math.PI) * 0.55 : 0);      // воу-воу-воу: машет руками
+        + (flail ? Math.sin(T * 24 + i * Math.PI) * 0.55 : 0);         // воу-воу-воу: машет руками
       a.position.x = mix(c.armX[i], sx * 2.3, u);
       if (i === 1) { st.hand = lerp(st.hand || 0, st.handT || 0, dt * 10); a.position.z = st.hand * 1.6; a.position.y += st.hand * 1.1; }
+      else { st.handL = lerp(st.handL || 0, st.handLT || 0, dt * 10); a.position.z = st.handL * 1.6; a.position.y += st.handL * 1.1; }   // левая — для второго щупа
     });
     c.bodyG.position.y = c.legH * (1 - st.crouch * 0.7) + run * Math.abs(Math.sin(st.phase)) * 0.25;
     c.bodyG.rotation.z = lerp(c.bodyG.rotation.z, BOARD.grid ? 0 : -st.vx * 0.012, dt * 10);
@@ -2874,8 +2877,10 @@ function camApply(dt, L = Object.values(chars)) {
   // камера ортогональная: отодвигаем её далеко по тому же направлению — картинка та же, но высокие облака и кресло
   // не попадают за ближнюю плоскость отсечения (иначе спинка кресла «просвечивала»)
   const camK = 260 / CAM_OFF.length();
-  cam.position.set(camX + camPan.x + CAM_OFF.x * camK, camPan.y + CAM_OFF.y * camK, camZ + camPan.z + CAM_OFF.z * camK);
-  cam.lookAt(camX + camPan.x, 3 + camPan.y, camZ + camPan.z);
+  // тряска кадра (отбойный молоток): сдвигаем и камеру, и точку взгляда — картинка дрожит, не поворачиваясь
+  const shk = SHAKE.a > 0.01 ? SHAKE.a : 0, jx = shk * (Math.random() - 0.5), jy = shk * (Math.random() - 0.5), jz = shk * (Math.random() - 0.5);
+  cam.position.set(camX + camPan.x + CAM_OFF.x * camK + jx, camPan.y + CAM_OFF.y * camK + jy, camZ + camPan.z + CAM_OFF.z * camK + jz);
+  cam.lookAt(camX + camPan.x + jx, 3 + camPan.y + jy, camZ + camPan.z + jz);
   try { if (DAY.place && DAY.sunG.parent) DAY.place(); } catch (e) {}   // солнце и луна — по уже сдвинутой камере
 }
 camX = Object.values(chars).reduce((a, c) => a + c.st.x, 0) / Object.values(chars).length;
@@ -3163,9 +3168,8 @@ async function tlBeamWork(c, ref, mode, sec) {
   const bx = BOARD.parts[ref].box, q = bx.getCenter(V3()); q.y = bx.max.y + 0.3;
   const col = (BEAM_COL[mode] || BEAM_COL.clawd)[2], t0 = T;
   const isC = c.kind === 'clawd' || c === chars.clawd;
-  if (isC && Q.get('grind') === '1' && grindPick(c, q)) return grindWork(c, ref, q, sec);
-  if (isC && weldPick(c, q)) return weldWork(c, ref, q, col, sec);
-  if (isC && grindPick(c, q)) return grindWork(c, ref, q, sec);
+  const tool = isC && rarePick(c, q);
+  if (tool) return RARE_WORK[tool](c, ref, q, col, sec);
   beamOn(c, ref, mode);
   c.st.squint = mode !== 'fix';
   if (isC) beaconOn(c);
@@ -3184,15 +3188,21 @@ async function tlBeamWork(c, ref, mode, sec) {
 }
 // ---------- сварка (редко, вместо луча): Клод достаёт из кармана сварочную маску, надевает, опускает забрало
 // и варит деталь электродом — дуга слепит и засвечивает кадр, летят искры; все остальные отворачиваются.
-// &weld=1 — всегда, когда Клод работает у детали; &weld=0 — никогда; &weldp=0.15 — вероятность
+// ---------- редкие инструменты Клода вместо луча: сварка, болгарка, паяльник, отбойный молоток, мультиметр, огнетушитель.
+// Не чаще раза в минуту мультика; тогда с вероятностью &rarep (0.35) — один из них наугад.
+// &weld=1 (&grind, &solder, &jack, &meter, &ext) — всегда этот, =0 — никогда его
+const RARE_TOOLS = ['weld', 'grind', 'solder', 'jack', 'meter', 'ext'];
 let weldLast = -1e9;
-function weldPick(c, q) {
-  const w = Q.get('weld');
-  if (w === '0' || c.sky || c.perch || c.st.fly || !c.root.visible) return false;
-  if (Math.hypot(q.x - c.st.x, q.z - c.st.z) > 16) return false;     // варит только вплотную к детали
-  if (w === '1') return true;
-  if (T - weldLast < 60) return false;                                 // не чаще раза в минуту мультика
-  return Math.random() < +(Q.get('weldp') || 0.15);
+function rarePick(c, q) {
+  if (c.sky || c.perch || c.st.fly || !c.root.visible || !BOARD.grid) return null;
+  if (Math.hypot(q.x - c.st.x, q.z - c.st.z) > 16) return null;      // только вплотную к детали
+  const rt = Q.get('raretest');                                        // &raretest=solder,jack,... — по очереди, без таймера (проверка)
+  if (rt) { const L = rt.split(','); return L[(rarePick.n = (rarePick.n ?? -1) + 1) % L.length]; }
+  const forced = RARE_TOOLS.find(k => Q.get(k) === '1'); if (forced) return forced;
+  if (T - weldLast < 60) return null;
+  if (Math.random() >= +(Q.get('rarep') || 0.35)) return null;
+  const L = RARE_TOOLS.filter(k => Q.get(k) !== '0');
+  return L.length ? L[Math.floor(Math.random() * L.length)] : null;
 }
 const WELD_TEX = (() => {                                              // круглое свечение: белое ядро, голубой ореол
   const cv = document.createElement('canvas'); cv.width = cv.height = 128;
@@ -3350,21 +3360,13 @@ async function weldWork(c, ref, q, col, sec) {
     puff(c.bodyG.localToWorld(to.clone()), 8, 0.45); M.dispose();
     st.turnT = 0; st.faceHold = null; WELD.c = null;
   }
+  await maybeFire(c, ref, q);
 }
 // ---------- болгарка (редко, вместо луча): Клод достаёт из кармана болгарку и шлифует деталь — сноп искр
 // летит через всю сцену. Кто оказался на линии огня, кричит «WOA!» и либо убегает вбок, либо его отбрасывает
-// кувырком. &grind=1 — всегда, &grind=0 — никогда, &grindp=0.15 — вероятность; &grindhit=0.7 — шанс, что Клод
-// повернётся так, чтобы искры полетели в кого-то; &grindreact=run | fly — всем одна реакция.
-// Сварка и болгарка делят один таймер: редкое действие — не чаще раза в минуту мультика.
+// кувырком. &grindhit=0.7 — шанс, что Клод повернётся так, чтобы искры полетели в кого-то;
+// &grindreact=run | fly — всем одна реакция.
 const GRIND = {on: false, c: null, p: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), range: 80};
-function grindPick(c, q) {
-  const w = Q.get('grind');
-  if (w === '0' || c.sky || c.perch || c.st.fly || !c.root.visible || !BOARD.grid) return false;
-  if (Math.hypot(q.x - c.st.x, q.z - c.st.z) > 16) return false;
-  if (w === '1') return true;
-  if (T - weldLast < 60) return false;
-  return Math.random() < +(Q.get('grindp') || 0.15);
-}
 // болгарка в правой руке: корпус-мотор, чёрная рукоять сзади, редуктор спереди, диск в кожухе; tip — где диск касается детали
 function grinderTool(c) {
   const L = col => new THREE.MeshLambertMaterial({color: col});
@@ -3433,11 +3435,28 @@ function grindFx(G) {
   step();
   return () => { live = false; G.on = false; };
 }
+// защитный щиток из оргстекла для болгарки: обруч на голове, шарниры по бокам, прозрачное забрало с голубым отливом
+// и бликом — глаза Клода видно сквозь него
+function grindShield(c) {
+  const g = new THREE.Group(), L = col => new THREE.MeshLambertMaterial({color: col});
+  const mBand = L(0x2a2f36), mGl = new THREE.MeshLambertMaterial({color: 0xcfe8ff, emissive: 0x9fd0ff, emissiveIntensity: 0.15, transparent: true, opacity: 0.32, depthWrite: false});
+  const add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
+  const H = c.bodyH, F = 2;
+  add(g, 8.3, 0.35, 0.8, mBand, 0, H + 0.15, 0.3);                     // обруч
+  for (const s of [1, -1]) add(g, 0.35, 1.0, 1.0, mBand, s * 4.22, H - 0.7, 0.3);
+  const visor = new THREE.Group(); visor.position.set(0, H - 0.5, 0.3); g.add(visor);
+  const zf = F + 0.5 - 0.3;
+  add(visor, 8.4, 0.5, 0.4, mBand, 0, -0.1, zf - 0.1);                 // кант сверху
+  const gl = add(visor, 8.2, 4.6, 0.18, mGl, 0, -2.6, zf + 0.1); gl.renderOrder = 7;   // само стекло
+  add(visor, 1.4, 2.6, 0.05, new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false}), -2.6, -2.1, zf + 0.22).rotation.z = -0.35;   // блик
+  g.traverse(o => { o.userData.mx = 1; }); g.visible = false; c.bodyG.add(g);
+  return {g, visor, UP: -1.6, dispose: () => { c.bodyG.remove(g); mGl.dispose(); }};
+}
 // «WOA!» над головой: облачко на секунду и три падающих писка
-async function grindYelp(c) {
+async function grindYelp(c, text = 'WOA!') {
   for (let i = 0; i < 3; i++) { blip(2.2 - i * 0.35, 0.07); c.st.sqV += 3; await wait(0.09); }
   if (c.kind === 'octo' && Q.get('octosay') !== '1') return;
-  const g = makeBubble('WOA!'), S = 2; g.scale.setScalar(0.001); scene.add(g);
+  const g = makeBubble(text), S = 2; g.scale.setScalar(0.001); scene.add(g);
   let live = true;
   const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
   follow();
@@ -3470,7 +3489,7 @@ function grindReact(o) {
 }
 async function grindWork(c, ref, q, sec) {
   weldLast = T;
-  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, G = grinderTool(c);
+  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, G = grinderTool(c), Sh = grindShield(c);
   // повернуться так, чтобы искры полетели вбок — иногда прямо в кого-то из своих
   const others = Object.values(chars).filter(o => o !== c && o.root.visible && !o.sky && !o.perch && !o.st.fly
     && Math.hypot(o.st.x - c.st.x, o.st.z - c.st.z) > 8 && Math.hypot(o.st.x - c.st.x, o.st.z - c.st.z) < GRIND.range - 10);
@@ -3483,9 +3502,14 @@ async function grindWork(c, ref, q, sec) {
   try {
     // из кармана: отвернулся, пуф за спиной — болгарка вырастает в руке
     st.turnT = -side * 0.6; puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 8, 0.45); await wait(0.25);
-    st.turnT = 0; st.handT = 1;
+    // сначала щиток: прилетает на голову поднятым, кивок — опускается на лицо
+    Sh.g.visible = true; Sh.visor.rotation.x = Sh.UP; st.turnT = 0;
+    await tween(0.4, k => { Sh.g.scale.setScalar(Math.max(0.05, ease.back(k))); Sh.g.position.y = 3 * (1 - k); }, ease.lin);
+    st.sqV -= 3; blip(1.3, 0.04); await wait(0.15);
+    st.leanT = 0.5; await tween(0.2, k => { Sh.visor.rotation.x = mix(Sh.UP, 0, k); }, ease.in); st.leanT = 0; blip(0.6, 0.04);
+    st.handT = 1;
     await tween(0.35, k => G.g.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin);
-    st.sqV -= 4; blip(1.1, 0.04); st.squint = true; await wait(0.3);
+    st.sqV -= 4; blip(1.1, 0.04); await wait(0.3);
     // пуск: диск раскручивается вхолостую, потом — к детали
     stopFx = grindFx(G); for (let i = 0; i < 6; i++) { blip(1.5 + i * 0.4, 0.05); await wait(0.06); }
     st.leanT = 0.7; await wait(0.25);
@@ -3505,8 +3529,362 @@ async function grindWork(c, ref, q, sec) {
     await wait(0.6);
     await tween(0.25, k => G.g.scale.setScalar(Math.max(0.01, 1 - ease.in(k))), ease.lin);
     puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 8, 0.45);         // обратно в карман
-    G.dispose(); st.handT = 0; st.faceHold = null; GRIND.c = null;
+    G.dispose(); st.handT = 0;
+    await tween(0.2, k => { Sh.visor.rotation.x = mix(0, Sh.UP, k); }, ease.out);   // щиток вверх и в карман
+    await tween(0.3, k => { Sh.g.scale.setScalar(Math.max(0.01, 1 - ease.in(k))); }, ease.lin);
+    puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 6, 0.4); Sh.dispose();
+    st.faceHold = null; GRIND.c = null;
   }
+  await maybeFire(c, ref, q);
+}
+// ---------- общее для инструментов: из кармана в руку и обратно, кашель, толчок облака, дым
+function toolPocketIn(c, g, side) {                                    // отвернулся, пуф за спиной — инструмент вырастает
+  c.st.turnT = -side * 0.6; puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 8, 0.45);
+  return wait(0.25).then(() => { c.st.turnT = 0; return tween(0.35, k => g.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin); })
+    .then(() => { c.st.sqV -= 4; blip(1.1, 0.04); });
+}
+async function toolPocketOut(c, g, side) {
+  await tween(0.25, k => g.scale.setScalar(Math.max(0.01, 1 - ease.in(k))), ease.lin);
+  puff(c.bodyG.localToWorld(V3(side * 2.5, 3, -4)), 8, 0.45);
+}
+const othersOf = c => Object.values(chars).filter(o => o !== c && o.root.visible && !o.perch);
+const riderOn = o => o.sky && o.rider && o.rider.on ? o.rider : null;
+// толкнуть облако того, кто в небе: dir — по горизонтали, sp — сила, wob — качка
+function skyJolt(r, dir, sp, wob = 0.2) {
+  r.jv = r.jv || V3(); r.jo = r.jo || V3();
+  r.jv.x += dir.x * sp; r.jv.z += dir.z * sp; r.jv.y += (dir.y || 0) * sp; r.wob = Math.max(r.wob || 0, wob);
+}
+async function cough(c, n = 3) {                                       // кхе-кхе: писк пониже, тело дёргается
+  for (let i = 0; i < n; i++) { blip(0.45 + Math.random() * 0.1, 0.09); c.st.sqV -= 7; c.st.leanT = 0.5; await wait(0.12); c.st.leanT = 0; await wait(0.14); }
+}
+const SMOKE_TEX = (() => {                                             // мягкий клуб дыма
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const x = cv.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(cv);
+})();
+// дым: клубы-спрайты поднимаются, растут и тают; steer(s, dt) — ветер для каждого клуба. Возвращает {emit, stop, list}
+function smokeSys(steer) {
+  const list = []; let live = true, lt = T;
+  const step = () => {
+    const dt = Math.min(0.05, Math.max(0, T - lt)); lt = T;
+    for (let i = list.length - 1; i >= 0; i--) { const s = list[i]; s.t += dt;
+      if (steer) steer(s, dt);
+      s.m.position.addScaledVector(s.v, dt);
+      const k = s.t / s.life; s.m.scale.setScalar(s.s0 + (s.s1 - s.s0) * Math.sqrt(k));
+      s.m.material.opacity = s.op * Math.min(1, s.t * 4) * (1 - k);
+      if (k >= 1) { scene.remove(s.m); s.m.material.dispose(); list.splice(i, 1); } }
+    if (live || list.length) sceneRAF(step);
+  };
+  step();
+  return {list,
+    emit: (p, o = {}) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({map: SMOKE_TEX, color: o.col ?? 0xd9dde2, transparent: true, opacity: 0, depthWrite: false}));
+      m.position.copy(p); m.renderOrder = 7; m.userData.mx = 1; scene.add(m);
+      list.push({m, v: o.v ? o.v.clone() : V3((Math.random() - 0.5) * 1.5, 3.5 + Math.random() * 1.5, (Math.random() - 0.5) * 1.5),
+        t: 0, life: o.life || 5, s0: o.s0 || 1.2, s1: o.s1 || 7, op: o.op ?? 0.8}); },
+    stop: () => { live = false; }};
+}
+// кто попал в дым: кашляет, машет руками; в небе — облако шарахается в сторону от дыма, на плате — отбегает
+function smokeHits(c, sys, rad = 1) {
+  for (const o of othersOf(c)) { if (o.smokeT > T) continue;
+    const hx = o.st.x, hy = o.st.y + (o.bodyH || 4) * 0.6, hz = o.st.z;
+    const s = sys.list.find(s => s.t > 0.8 && Math.hypot(s.m.position.x - hx, (s.m.position.y - hy) * 1.3, s.m.position.z - hz) < (2.5 + s.m.scale.x * 0.45) * rad);
+    if (!s) continue;
+    o.smokeT = T + 3.5; o.wake && o.wake(); o.st.flailT = T + 1.4;
+    const d = V3(hx - s.m.position.x, 0, hz - s.m.position.z); if (d.lengthSq() < 1e-4) d.set(1, 0, 0); d.normalize();
+    const r = riderOn(o);
+    if (r) skyJolt(r, d, 22, 0.25);
+    else if (BOARD.grid) o.st.dodge = {vx: d.x * 11, vz: d.z * 11, t1: T + 0.9};
+    cough(o); grindYelp(o, 'KHE!');
+  }
+}
+// ---------- паяльник: жало раскаляется, Клод паяет — от канифоли валит белый дым, поднимается и тянется по ветру
+// (обычно — &smokehit=0.7 — прямо на кого-то: на облако осьминожка, на кресло Мозга). Кто в дыму — кашляет и шарахается
+function solderTool(c) {
+  const L = col => new THREE.MeshLambertMaterial({color: col}), add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
+  const g = new THREE.Group(); g.position.set(0, 0.2, 1.4); g.rotation.set(0.9, -0.4, 0); c.arms[1].add(g);
+  add(g, 0.8, 0.8, 2.4, L(0x2f6db0), 0, 0, 0);                         // ручка
+  add(g, 0.9, 0.9, 0.3, L(0x1d1f24), 0, 0, 1.25);                       // упор
+  add(g, 0.3, 0.3, 2.0, L(0xb9bec6), 0, 0, 2.4);                        // стержень
+  const tipM = new THREE.MeshBasicMaterial({color: 0x6b6f76}); add(g, 0.2, 0.2, 0.7, tipM, 0, 0, 3.7);   // жало
+  const tip = new THREE.Object3D(); tip.position.set(0, 0, 4.05); g.add(tip);
+  const w = new THREE.Group(); w.position.set(0, 0.2, 1.3); w.rotation.set(0.7, 0.5, 0); c.arms[0].add(w);   // припой в левой
+  add(w, 0.9, 0.9, 0.9, L(0x8e959e), 0, 0, 0); add(w, 0.14, 0.14, 2.6, L(0xdfe3e8), 0, 0, 1.6);
+  [g, w].forEach(o => { o.traverse(m => { m.userData.mx = 1; }); o.scale.setScalar(0.01); });
+  return {g, w, tip, tipM, dispose: () => { c.arms[1].remove(g); c.arms[0].remove(w); }};
+}
+const SOLDER = {sys: null, tgt: null};                                // текущий дым паяльника (для отладки)
+async function solderWork(c, ref, q, col, sec) {
+  weldLast = T;
+  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, S = solderTool(c);
+  st.faceHold = Math.atan2(q.x - st.x, q.z - st.z); await wait(0.3);
+  // ветер: к кому-то (дым — прямо на него), иначе куда-нибудь вбок
+  // дует на ближайшего (облако осьминожка обычно далеко — чаще достаётся Мозгу)
+  const cand = othersOf(c).sort((a, b) => Math.hypot(a.st.x - st.x, a.st.z - st.z) - Math.hypot(b.st.x - st.x, b.st.z - st.z));
+  const tgt = cand.length && Math.random() < +(Q.get('smokehit') ?? 0.7) ? cand[0] : null;
+  const wa = Math.random() * Math.PI * 2, wind = V3(Math.sin(wa) * 3, 0, Math.cos(wa) * 3), tp = V3();
+  const sys = smokeSys((s, dt) => {
+    let wx = wind.x, wz = wind.z;
+    if (tgt) { tp.set(tgt.st.x, tgt.st.y + (tgt.bodyH || 4) * 0.6, tgt.st.z);
+      const dx = tp.x - s.m.position.x, dz = tp.z - s.m.position.z, dy = Math.max(1.5, tp.y - s.m.position.y);
+      const tl = Math.max(0.6, dy / Math.max(1, s.v.y)), h = Math.hypot(dx, dz) || 1, sp = Math.min(30, h / tl);
+      wx = dx / h * sp; wz = dz / h * sp;
+      s.v.y = lerp(s.v.y, Math.max(-1.5, Math.min(5, (tp.y - s.m.position.y) * 0.8)), dt * 1.5); }   // к высоте цели — и дальше вбок
+    s.v.x = lerp(s.v.x, wx, dt * 2); s.v.z = lerp(s.v.z, wz, dt * 2);
+  });
+  let unheat = () => {}; SOLDER.sys = sys; SOLDER.tgt = tgt;
+  try {
+    st.handT = 1; st.handLT = 1;
+    await Promise.all([toolPocketIn(c, S.g, side), tween(0.35, k => S.w.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin)]);
+    await tween(0.6, k => S.tipM.color.setHex(0x6b6f76).lerp(new THREE.Color(0xff7a20), k), ease.lin);   // жало калится
+    st.leanT = 0.7; st.squint = true; await wait(0.25);
+    unheat = heatPart(ref, 0xffc060);
+    const t0 = T, dur = Math.max(4.5, sec); let nc = T + 1.6 + Math.random(), ne = 0;
+    while (T - t0 < dur) {
+      if (T > ne) { const p = S.tip.getWorldPosition(V3()); sys.emit(p, {life: (tgt ? 11 : 6) + Math.random() * 3, s0: 1.5, s1: 10 + Math.random() * 4, col: 0xf4f1ea});
+        if (Math.random() < 0.3) puff(p, 2, 0.15, 0xfff2c0); ne = T + 0.09; }
+      if (T > nc) { st.leanT = 0; st.flailT = T + 0.6; cough(c); nc = T + 2.5 + Math.random() * 1.5; await wait(0.9); st.leanT = 0.7; }
+      smokeHits(c, sys); st.sqV += 0.2;
+      await wait(1 / 30);
+    }
+    // дым ещё летит — догоняет тех, на кого дует
+    const t1 = T; st.leanT = 0; st.squint = false; unheat(); unheat = () => {};
+    S.tipM.color.setHex(0x6b6f76);
+    await Promise.all([toolPocketOut(c, S.g, side), tween(0.25, k => S.w.scale.setScalar(Math.max(0.01, 1 - k)), ease.lin)]);
+    S.dispose(); st.handT = 0; st.handLT = 0;
+    while (T - t1 < 9 && sys.list.length) { smokeHits(c, sys); await wait(1 / 30); }
+  } finally { unheat(); sys.stop(); st.leanT = 0; st.squint = false; st.handT = 0; st.handLT = 0; st.faceHold = null; S.dispose(); }
+}
+// ---------- отбойный молоток: Клод долбит у детали — трясётся кадр, подпрыгивают детали вокруг и все на плате,
+// качаются облака в небе; сыплется пыль и крошка
+function jackTool(c) {
+  const L = col => new THREE.MeshLambertMaterial({color: col}), add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
+  const g = new THREE.Group(), H = c.legH; g.position.set(0, 0, 3.6); c.bodyG.add(g);
+  add(g, 1.8, 3.4, 1.8, L(0xf2c230), 0, 1.0, 0);                        // корпус — жёлтый, чтобы не сливался с Клодом
+  add(g, 1.9, 0.5, 1.9, L(0x2a2d33), 0, 2.4, 0);
+  add(g, 5.6, 0.5, 0.6, L(0x1d1f24), 0, 3.0, 0);                        // рукояти
+  add(g, 0.9, 0.9, 0.9, L(0x8e959e), 0, -1.0, 0);
+  const bit = add(g, 0.35, 2.6, 0.35, L(0xb9bec6), 0, -2.6, 0);         // пика до самой платы
+  const tip = new THREE.Object3D(); tip.position.set(0, -3.9, 0); g.add(tip);
+  g.traverse(m => { m.userData.mx = 1; }); g.scale.setScalar(0.01);
+  return {g, bit, tip, H, dispose: () => c.bodyG.remove(g)};
+}
+async function jackWork(c, ref, q, col, sec) {
+  weldLast = T;
+  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, J = jackTool(c);
+  st.faceHold = Math.atan2(q.x - st.x, q.z - st.z); await wait(0.3);
+  const near = Object.values(BOARD.parts).filter(P => P.o && Math.hypot(P.box.getCenter(V3()).x - q.x, P.box.getCenter(V3()).z - q.z) < 30)
+    .map(P => ({o: P.o, y0: P.o.position.y, k: (1 - Math.hypot(P.box.getCenter(V3()).x - q.x, P.box.getCenter(V3()).z - q.z) / 30)
+      / (P.o.parent ? P.o.parent.getWorldScale(V3()).y || 1 : 1)}));            // плата отмасштабирована — прыжок в единицах сцены
+  let on = false, unheat = () => {};
+  const yelled = new Set();
+  try {
+    await toolPocketIn(c, J.g, side);
+    st.armsUpT = 0.55; await wait(0.3);
+    unheat = heatPart(ref, 0xc9b28a);
+    const t0 = T, dur = Math.max(4, sec); let nb = 0, nd = 0, nh = T + 0.7, lt = T;
+    on = true;
+    while (T - t0 < dur) {
+      const dt = Math.min(0.05, T - lt); lt = T;
+      const hit = T > nh; if (hit) nh = T + 0.6 + Math.random() * 0.5;          // крупный удар — сильнее тряска
+      SHAKE.a = Math.max(SHAKE.a * Math.exp(-dt * 8), hit ? 1.4 : 0.45);
+      J.g.position.y = Math.random() * 0.5; c.bodyG.position.x = (Math.random() - 0.5) * 0.5; st.sqV += (Math.random() - 0.5) * 6;
+      for (const n of near) n.o.position.y = n.y0 + Math.random() * 0.35 * n.k * (hit ? 2 : 1);   // детали подпрыгивают
+      if (T > nb) { blip(0.32 + Math.random() * 0.08, 0.035); nb = T + 0.05; }
+      if (T > nd) { const p = J.tip.getWorldPosition(V3()); puff(p, 3, 0.4, 0xa89c88); if (Math.random() < 0.5) puff(p, 2, 0.2, 0x5a5e64); nd = T + 0.12; }
+      for (const o of othersOf(c)) {                                     // все остальные — трясутся и подпрыгивают
+        const r = riderOn(o);
+        if (r) { if (Math.random() < dt * 6) skyJolt(r, V3((Math.random() - 0.5), (Math.random() - 0.3), (Math.random() - 0.5)), hit ? 8 : 4, 0.3); }
+        else if (o.st.ground && Math.random() < dt * (hit ? 8 : 2.5)) { o.st.vy = 4 + Math.random() * 4; o.st.ground = false; o.st.pre = 0; }
+        if (!yelled.has(o)) { yelled.add(o); wait(0.3 + Math.random() * 0.6).then(() => { o.st.flailT = T + 2; grindYelp(o, 'WOA!'); }); }
+        if (Math.random() < dt * 0.6) o.st.flailT = T + 0.8;
+      }
+      await wait(1 / 60);
+    }
+  } finally {
+    on = false; SHAKE.a = 0; unheat(); st.armsUpT = 0; c.bodyG.position.x = 0; J.g.position.y = 0;
+    for (const n of near) n.o.position.y = n.y0;
+    puff(q, 14, 0.6, 0xa89c88);
+    await wait(0.3); await toolPocketOut(c, J.g, side); J.dispose(); st.faceHold = null;
+  }
+}
+// ---------- мультиметр: Клод ставит прибор рядом, тычет щупами в деталь — над ним всплывают показания.
+// Иногда (&zapp=0.4) щупы коротят: вспышка, Клода подбрасывает, из ушей дымок
+function meterTool(c, side) {
+  const L = col => new THREE.MeshLambertMaterial({color: col}), add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
+  const dev = new THREE.Group(); scene.add(dev);
+  add(dev, 2.6, 3.6, 1.0, L(0xf2c230), 0, 1.8, 0);                       // корпус
+  add(dev, 2.2, 1.0, 0.2, new THREE.MeshBasicMaterial({color: 0x9fd08a}), 0, 2.8, 0.55);   // экран
+  add(dev, 1.0, 1.0, 0.3, L(0x2a2d33), 0, 1.3, 0.55);                    // переключатель
+  add(dev, 0.3, 0.3, 0.3, L(0xd8262e), -0.6, 0.4, 0.55); add(dev, 0.3, 0.3, 0.3, L(0x1d1f24), 0.6, 0.4, 0.55);
+  const probe = (arm, colr) => { const g = new THREE.Group(); g.position.set(0, 0.2, 1.4); g.rotation.set(1.0, 0, 0); arm.add(g);
+    add(g, 0.45, 0.45, 2.0, L(colr), 0, 0, 0); add(g, 0.12, 0.12, 1.4, L(0xdfe3e8), 0, 0, 1.6);
+    const tip = new THREE.Object3D(); tip.position.set(0, 0, 2.3); g.add(tip); return {g, tip}; };
+  const pR = probe(c.arms[1], 0xd8262e), pB = probe(c.arms[0], 0x1d1f24);
+  // провода: цепочки кубиков от гнёзд прибора к щупам, провисают
+  const wires = [[pR, 0xd8262e, -0.6], [pB, 0x1d1f24, 0.6]].map(([p, colr, x]) => {
+    const m = L(colr), bs = Array.from({length: 14}, () => { const b = box(0.22, 0.22, 0.22, m); b.userData.mx = 1; scene.add(b); return b; });
+    return {p, x, bs}; });
+  [dev, pR.g, pB.g].forEach(o => { o.traverse(m => { m.userData.mx = 1; }); o.scale.setScalar(0.01); });
+  const a = V3(), b = V3();
+  const step = () => { if (!dev.parent) return;
+    for (const w of wires) { dev.localToWorld(a.set(w.x, 0.4, 0.6)); w.p.tip.getWorldPosition(b);
+      w.bs.forEach((o, i) => { const t = (i + 0.5) / w.bs.length; o.position.lerpVectors(a, b, t); o.position.y -= Math.sin(t * Math.PI) * 1.6; o.visible = pR.g.scale.x > 0.3; }); }
+    sceneRAF(step); };
+  step();
+  return {dev, pR, pB, dispose: () => { scene.remove(dev); c.arms[1].remove(pR.g); c.arms[0].remove(pB.g); wires.forEach(w => w.bs.forEach(o => scene.remove(o))); }};
+}
+async function meterWork(c, ref, q, col, sec) {
+  weldLast = T;
+  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, M = meterTool(c, side);
+  const f = Math.atan2(q.x - st.x, q.z - st.z); st.faceHold = f; await wait(0.3);
+  // прибор — на плату сбоку от Клода
+  const px = st.x + Math.cos(f) * side * 6, pz = st.z - Math.sin(f) * side * 6;
+  M.dev.position.set(px, floorAt(px, pz), pz); M.dev.rotation.y = f;
+  let bub = null;
+  const show = async (txt, sec2) => {                                  // показания — облачком над Клодом
+    const g = makeBubble(txt), S = 2; g.scale.setScalar(0.001); scene.add(g); bub = g;
+    let live = true; const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
+    follow(); await tween(0.15, k => g.scale.setScalar(Math.max(0.001, S * ease.back(k))), ease.lin);
+    await wait(sec2); await tween(0.12, k => g.scale.setScalar(Math.max(0.001, S * (1 - k))), ease.in); live = false; scene.remove(g); bub = null;
+  };
+  try {
+    puff(M.dev.position.clone().add(V3(0, 1, 0)), 8, 0.45); tween(0.3, k => M.dev.scale.setScalar(Math.max(0.01, ease.back(k))), ease.lin);
+    st.handT = 1; st.handLT = 1;
+    await toolPocketIn(c, M.pR.g, side); M.pB.g.scale.setScalar(1);
+    st.leanT = 0.8; await wait(0.3);
+    const R = ['3.30V', '5.02V', '0.00V', '12.1V', '1.80V', 'OL', '4.7K', '0.6V'];
+    const n = 2 + Math.floor(Math.random() * 2), zap = Math.random() < +(Q.get('zapp') ?? 0.4);
+    for (let i = 0; i < n; i++) {
+      st.sqV -= 3; blip(2.6, 0.03); await wait(0.15); blip(3.4, 0.05);
+      await show(R[Math.floor(Math.random() * R.length)], 0.9); await wait(0.25);
+    }
+    if (zap) {                                                         // коротнуло: вспышка, Клода подбрасывает, дымок из ушей
+      const p = M.pR.tip.getWorldPosition(V3());
+      const fl = new THREE.Sprite(new THREE.SpriteMaterial({map: WELD_TEX, color: 0xa8d8ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}));
+      fl.position.copy(p); fl.userData.mx = 1; scene.add(fl); WELD.light.color.set(0xa8d8ff); WELD.light.position.copy(p);
+      for (let i = 0; i < 4; i++) blip(4 + Math.random() * 2, 0.03);
+      puff(p, 12, 0.35, 0xbfe6ff);
+      tween(0.5, k => { fl.scale.setScalar(4 + k * 10); fl.material.opacity = 1 - k; WELD.light.intensity = 3 * (1 - k); }, ease.out)
+        .then(() => { scene.remove(fl); fl.material.dispose(); WELD.light.intensity = 0; WELD.light.color.set(0xdcefff); });
+      st.leanT = 0; st.handT = 0; st.handLT = 0; st.squint = true;
+      if (st.ground) { st.vy = 14; st.ground = false; st.pre = 0; } st.flailT = T + 1.2;
+      show('!!', 0.8);
+      for (let i = 0; i < 8; i++) { for (const sx of [-1, 1]) puff(c.bodyG.localToWorld(V3(sx * 4.3, c.bodyH * 0.75, 0)), 2, 0.3, 0x4a4e54); await wait(0.18); }
+      st.squint = false;
+    }
+  } finally {
+    st.leanT = 0; st.handT = 0; st.handLT = 0;
+    await tween(0.25, k => { const s = Math.max(0.01, 1 - k); M.pR.g.scale.setScalar(s); M.pB.g.scale.setScalar(s); M.dev.scale.setScalar(s); }, ease.in);
+    puff(M.dev.position.clone().add(V3(0, 1, 0)), 8, 0.45); M.dispose(); st.faceHold = null;
+  }
+}
+// ---------- огнетушитель: деталь загорается (сама — от перегрева, или после сварки/болгарки, &firep=0.3),
+// Клод выхватывает огнетушитель и заливает её пеной. Иногда (&foamhit=0.5) напоследок струя срывается — и пена
+// летит в кого-то: на плату или в небо, на облако; облепленный пеной шарахается и потом отряхивается
+function fireOn(q) {                                                    // огонь: язычки-кубики мерцают, валит тёмный дым
+  const g = new THREE.Group(); g.position.copy(q); scene.add(g);
+  const mats = [0xffe27a, 0xffa12e, 0xff5a1f].map(col => new THREE.MeshBasicMaterial({color: col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}));
+  const fl = Array.from({length: 18}, (_, i) => { const m = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.4, 1.3), mats[i % 3]); m.userData.mx = 1;
+    m.userData.p = V3((Math.random() - 0.5) * 4, 0, (Math.random() - 0.5) * 4); m.userData.ph = Math.random() * 6; g.add(m); return m; });
+  const sys = smokeSys(); let k = 0, kT = 1, ne = 0;
+  const step = () => { if (!g.parent) return;
+    k = lerp(k, kT, 0.08);
+    fl.forEach(m => { const u = m.userData, h = (0.6 + 0.6 * Math.abs(Math.sin(T * 9 + u.ph))) * k;
+      m.position.set(u.p.x, h * 1.6, u.p.z); m.scale.set(Math.max(0.01, k), Math.max(0.01, h * 1.6), Math.max(0.01, k)); });
+    if (k > 0.2 && T > ne) { sys.emit(q.clone().add(V3(0, 3, 0)), {col: 0x2e3136, op: 0.85 * k, life: 5, s1: 10}); ne = T + 0.12; }
+    WELD.light.color.set(0xff8a30); WELD.light.position.copy(q).y += 2; WELD.light.intensity = 1.1 * k * (0.8 + Math.random() * 0.4);
+    if (kT === 0 && k < 0.02) { scene.remove(g); mats.forEach(m => m.dispose()); WELD.light.intensity = 0; WELD.light.color.set(0xdcefff); sys.stop(); return; }
+    sceneRAF(step); };
+  step(); blip(0.8, 0.12);
+  return {out: () => { kT = 0; }, level: () => k};
+}
+function extTool(c) {
+  const L = col => new THREE.MeshLambertMaterial({color: col}), add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
+  const g = new THREE.Group(); g.position.set(0, -0.6, 1.6); c.arms[1].add(g);
+  add(g, 1.5, 3.4, 1.5, L(0xd8262e), 0, -0.4, 0);                       // баллон
+  add(g, 1.1, 0.4, 1.1, L(0x1d1f24), 0, 1.5, 0); add(g, 0.4, 0.4, 1.4, L(0x1d1f24), 0, 1.9, 0.4);   // вентиль, рычаг
+  add(g, 1.55, 0.9, 1.55, L(0xf2f2f2), 0, -0.2, 0);                     // наклейка
+  add(g, 0.35, 0.35, 2.6, L(0x1d1f24), 0, 1.6, 1.6);                    // шланг-раструб вперёд
+  const noz = new THREE.Object3D(); noz.position.set(0, 1.6, 3.0); g.add(noz);
+  g.traverse(m => { m.userData.mx = 1; }); g.scale.setScalar(0.01);
+  return {g, noz, dispose: () => c.arms[1].remove(g)};
+}
+// пена: белые комки по дуге к цели (to — точка или функция, возвращающая точку); долетевший — комок на месте
+function foamSys() {
+  const geo = new THREE.BoxGeometry(1.1, 1.1, 1.1), mats = [0xffffff, 0xeef6ff, 0xdfefff].map(col => new THREE.MeshLambertMaterial({color: col, emissive: 0x9fb4c8, emissiveIntensity: 0.35}));
+  const fly = [], blobs = []; let live = true, lt = T;
+  const step = () => {
+    const dt = Math.min(0.05, Math.max(0, T - lt)); lt = T;
+    for (let i = fly.length - 1; i >= 0; i--) { const f = fly[i]; f.t += dt; f.v.y -= 20 * dt; f.m.position.addScaledVector(f.v, dt);
+      f.m.rotation.x += dt * 5; f.m.scale.setScalar(Math.min(1.6, 0.4 + f.t * 2));
+      if (f.t >= f.tf) { fly.splice(i, 1); if (f.land) f.land(f.m); else { blobs.push({m: f.m, t: 0}); } } }
+    for (const b of blobs) b.t += dt;
+    if (live || fly.length) sceneRAF(step);
+  };
+  step();
+  return {fly, blobs,
+    shoot: (from, to, tf) => { const m = new THREE.Mesh(geo, mats[Math.floor(Math.random() * 3)]); m.userData.mx = 1; m.position.copy(from); scene.add(m);
+      const v = V3().subVectors(to, from).divideScalar(tf); v.y += 0.5 * 20 * tf;
+      v.x += (Math.random() - 0.5) * 2; v.z += (Math.random() - 0.5) * 2; v.y += (Math.random() - 0.5) * 2;
+      const f = {m, v, t: 0, tf}; fly.push(f); return f; },
+    melt: async () => { live = false; const L = blobs.slice(); blobs.length = 0;
+      await tween(1.6, k => L.forEach(b => b.m.scale.setScalar(Math.max(0.01, (b.s0 ??= b.m.scale.x) * (1 - k)))), ease.in);
+      L.forEach(b => b.m.parent && b.m.parent.remove(b.m)); mats.forEach(m => m.dispose()); geo.dispose(); }};
+}
+async function extWork(c, ref, q, col, sec, after) {
+  if (!after) weldLast = T;
+  const st = c.st, side = Math.random() < 0.5 ? -1 : 1;
+  st.faceHold = Math.atan2(q.x - st.x, q.z - st.z);
+  let unheat = after ? () => {} : heatPart(ref, 0xff3a1a);
+  if (!after) { await wait(0.6); puff(q, 6, 0.4, 0x55595f); await wait(0.5); }
+  const F = fireOn(q.clone().add(V3(0, -0.2, 0)));
+  st.sqV += 6; await grindYelp(c, '!!');
+  const E = extTool(c), foam = foamSys();
+  try {
+    st.handT = 1; await toolPocketIn(c, E.g, side); await wait(0.15);
+    const t0 = T, dur = Math.max(2.2, Math.min(4, sec)); let nb = 0, ne = 0;
+    while (T - t0 < dur) {                                             // заливает пеной — огонь гаснет
+      if (T > ne) { for (let i = 0; i < 3; i++) foam.shoot(E.noz.getWorldPosition(V3()), q.clone().add(V3((Math.random() - 0.5) * 3, Math.random(), (Math.random() - 0.5) * 3)), 0.35 + Math.random() * 0.15); ne = T + 0.04; }
+      if (T > nb) { blip(5 + Math.random() * 2, 0.02); nb = T + 0.03; }
+      st.sqV += (Math.random() - 0.5) * 3;
+      if (T - t0 > dur * 0.45) F.out();
+      await wait(1 / 60);
+    }
+    F.out(); unheat(); unheat = () => {};
+    // напоследок струя срывается — пена летит в кого-то
+    const cand = othersOf(c).filter(o => Math.hypot(o.st.x - st.x, o.st.z - st.z) < 120);
+    const vic = cand.length && Math.random() < +(Q.get('foamhit') ?? 0.5) ? cand[Math.floor(Math.random() * cand.length)] : null;
+    if (vic) {
+      const aim = () => V3(vic.st.x, vic.st.y + (vic.bodyH || 4) * 0.7, vic.st.z);
+      st.faceHold = Math.atan2(vic.st.x - st.x, vic.st.z - st.z); st.flailT = T + 1; await wait(0.35);
+      let stuck = 0; const hitAt = T + 0.1;
+      for (let i = 0; i < 30; i++) { const from = E.noz.getWorldPosition(V3()), to = aim(), tf = Math.max(0.5, from.distanceTo(to) / 45);
+        // упреждение: цель летит — целимся туда, где она будет
+        const f = foam.shoot(from, to.addScaledVector(V3(vic.st.vx || 0, 0, vic.st.vz || 0), tf), tf);
+        f.land = m => { if (stuck++ < 10) { const loc = vic.bodyG.worldToLocal(m.position.clone()); m.position.copy(loc.clampLength(0, (vic.bodyH || 4) * 0.9)); vic.bodyG.add(m); foam.blobs.push({m, t: 0, on: vic}); }
+          else { scene.remove(m); } };
+        if (i % 3 === 0) blip(5 + Math.random() * 2, 0.02); await wait(0.03); }
+      await wait(Math.max(0, 1.2 - (T - hitAt)));
+      vic.wake && vic.wake(); vic.st.flailT = T + 2; grindYelp(vic, 'WOA!');
+      const d = V3(vic.st.x - st.x, 0, vic.st.z - st.z).normalize(), r = riderOn(vic);
+      if (r) skyJolt(r, d, 24, 0.35); else vic.st.dodge = {vx: d.x * 14, vz: d.z * 14, t1: T + 0.8, back: true};
+    }
+  } finally {
+    F.out(); unheat(); st.handT = 0; st.flailT = 0;
+    await toolPocketOut(c, E.g, side); E.dispose(); st.faceHold = null;
+    await wait(1.2);
+    // облепленные пеной отряхиваются — комки разлетаются, остальное тает
+    for (const b of foam.blobs) if (b.on) { b.on.st.flailT = T + 0.8; b.on.st.sqV += 8; }
+    foam.melt();
+  }
+}
+const RARE_WORK = {weld: weldWork, grind: (c, ref, q, col, sec) => grindWork(c, ref, q, sec), solder: solderWork, jack: jackWork, meter: meterWork, ext: extWork};
+// после сварки и болгарки деталь иногда загорается — тогда огнетушитель
+async function maybeFire(c, ref, q) {
+  if (Q.get('ext') === '0' || Math.random() >= +(Q.get('firep') ?? 0.3) || !c.root.visible) return;
+  await wait(0.4); await extWork(c, ref, q, null, 3, true);
 }
 async function tlWork(c, n = 3) {
   for (let i = 0; i < n; i++) {
@@ -4199,8 +4577,12 @@ function skyStep(dt) {
       if (d < D) { const k = d > 1e-3 ? (D - d) / d : 1; r.pos.x += dx * k * 0.5; r.pos.z += (d > 1e-3 ? dz : 1) * k * 0.5;
         r.pos.y += (dy >= 0 ? 1 : -1) * (D - d) * 0.25; }
     }
-    const y = r.pos.y + Math.sin(T * 1.3 + r.ph) * 0.4;
-    if (r.cloud) r.cloud.position.set(r.pos.x, y, r.pos.z);
+    // толчок облака (дым, отбойный молоток, пена): r.jo — смещение на пружине, r.wob — качка
+    r.jo = r.jo || V3(); r.jv = r.jv || V3();
+    r.jv.addScaledVector(r.jo, -18 * dt); r.jv.multiplyScalar(Math.exp(-dt * 3)); r.jo.addScaledVector(r.jv, dt);
+    r.wob = (r.wob || 0) * Math.exp(-dt * 1.5);
+    const y = r.pos.y + Math.sin(T * 1.3 + r.ph) * 0.4 + r.jo.y;
+    if (r.cloud) { r.cloud.position.set(r.pos.x + r.jo.x, y, r.pos.z + r.jo.z); r.cloud.rotation.z = r.wob * Math.sin(T * 13 + r.ph); }
     if (r.vaultRel && vault.root.visible) vault.root.position.set(r.pos.x + r.vaultRel.x, y + (r.cloud ? r.cloud.userData.top : 0) + (r.vaultRel.y || 0), r.pos.z + r.vaultRel.z);
     if (r.safeRel && safe.root.visible) safe.root.position.set(r.pos.x + r.safeRel.x, y + r.cloud.userData.top, r.pos.z + r.safeRel.z);   // сейф на облаке качается вместе с ним
     // скорость кресла → наклон джойстика в осях кресла; кресло поворачивается за взглядом седока
@@ -4217,7 +4599,7 @@ function skyStep(dt) {
       sk.rotation.x = lerp(sk.rotation.x, tx, dt * 6); sk.rotation.z = lerp(sk.rotation.z, tz, dt * 6);
     }
     if (r.on) { const st = r.c.st, top = r.cloud ? r.cloud.userData.top : 0;
-      st.x = r.pos.x + r.off + (r.wx || 0); st.z = r.pos.z + (r.wz || 0); st.y = y + top + (r.wy || 0) + (r.bob ? Math.sin(T * 3.2) * 0.6 * r.bob : 0);   // wx/wz — прошёлся по облаку (в хранилище)
+      st.x = r.pos.x + r.jo.x + r.off + (r.wx || 0); st.z = r.pos.z + r.jo.z + (r.wz || 0); st.y = y + top + (r.wy || 0) + (r.bob ? Math.sin(T * 3.2) * 0.6 * r.bob : 0);   // wx/wz — прошёлся по облаку (в хранилище)
       st.vx = r.wv ? r.wv.x : 0; st.vz = r.wv ? r.wv.z : 0;
       // в кресле Мозг сидит лицом к плате (кресло летит боком, как карета), если не разглядывает что-то своё
       if (sk && T > (r.settle || 0) && (st.faceHold == null || st.faceHold === r.autoFace)) {
@@ -5316,6 +5698,25 @@ if (Q.has('ufotest')) (async () => {
   while (!BOARD.grid || !chars.clawd || !chars.brain || !chars.brain.rider) await wait(0.5);
   await wait(2);
   for (;;) { const ks = Object.keys(BOARD.parts); await ufoLift(chars.brain, chars.clawd, ks[Math.floor(Math.random() * ks.length)]); await wait(2); }
+})();
+// &tooldemo=solder,jack,meter,ext — показ инструментов: Клод отходит от ленты и по очереди работает каждым у ближайшей
+// детали (в лог сервера — время начала каждого, чтобы вырезать отрывки)
+if (Q.has('tooldemo')) (async () => {
+  while (!BOARD.grid || !chars.clawd || (Q.get('sky') !== '0' && chars.octo && !(chars.octo.rider && chars.octo.rider.on))) await wait(0.5);
+  const C = chars.clawd; await wait(+(Q.get('tooldelay') || 3));
+  if (typeof TL !== 'undefined' && TL.busy) TL.busy.add(C);
+  await tlHalt(C);
+  const L = (Q.get('tooldemo') || RARE_TOOLS.join(',')).split(',');
+  for (let i = 0; ; i++) { const k = L[i % L.length];
+    let best = null, bd = 1e9;
+    for (const [r, P] of Object.entries(BOARD.parts)) { const q = P.box.getCenter(V3()), d = Math.hypot(q.x - C.st.x, q.z - C.st.z); if (d < bd) { bd = d; best = r; } }
+    if (bd > 14) { await C.act.goto(best, 9); }
+    const P = BOARD.parts[best], q = P.box.getCenter(V3()); q.y = P.box.max.y + 0.3;
+    fetch('/log', {method: 'POST', body: 'tooldemo ' + k + ' ' + T.toFixed(1)}).catch(() => {});
+    await RARE_WORK[k](C, best, q, 0xffffff, 4);
+    await wait(2.5);
+    if (i + 1 >= L.length && Q.get('toolloop') !== '1') break; }
+  if (typeof TL !== 'undefined' && TL.busy) TL.busy.delete(C);
 })();
 // &teletest=rain|cloud — проверка телепорта: Клод раз в 6 с прыгает к случайной детали
 if (Q.has('teletest')) (async () => {
