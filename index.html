@@ -3421,6 +3421,11 @@ function grindFx(G) {
         s.v.y -= 22 * dt; s.p.addScaledVector(s.v, dt);
         const fy = floorAt(s.p.x, s.p.z);
         if (s.p.y < fy + 0.1 && s.v.y < 0) { s.p.y = fy + 0.1; s.v.y *= -0.45; s.v.x *= 0.75; s.v.z *= 0.75; }   // скачут по плате
+        for (const S of SHIELDS) if (S.k > 0.4) {                       // энергощит гостя: отскок и быстро гаснут
+          v1.subVectors(s.p, S.c); const d = v1.length();
+          if (d < S.r && d > 1e-3 && s.v.dot(v1) < 0) { v1.divideScalar(d); s.v.addScaledVector(v1, -2 * s.v.dot(v1)).multiplyScalar(0.45);
+            s.v.x += (Math.random() - 0.5) * 16; s.v.y += Math.random() * 12; s.v.z += (Math.random() - 0.5) * 16;
+            s.p.copy(S.c).addScaledVector(v1, S.r + 0.05); s.life = Math.min(s.life, s.t + 0.2 + Math.random() * 0.45); S.hit = T; } }
         const spd = s.v.length(), fade = 1 - s.t / s.life;
         Qn.setFromUnitVectors(Z, v1.copy(s.v).divideScalar(spd || 1));
         sc.set(0.4 + 0.6 * fade, 0.4 + 0.6 * fade, Math.max(0.4, spd * 0.06) * fade);            // чёрточка — след за время кадра
@@ -3495,7 +3500,10 @@ async function grindWork(c, ref, q, sec) {
     && Math.hypot(o.st.x - c.st.x, o.st.z - c.st.z) > 8 && Math.hypot(o.st.x - c.st.x, o.st.z - c.st.z) < GRIND.range - 10);
   const hit = others.length && Math.random() < +(Q.get('grindhit') ?? 0.7) ? others[Math.floor(Math.random() * others.length)] : null;
   let a0;                                                              // курс искр
-  if (hit) { a0 = Math.atan2(hit.st.x - st.x, hit.st.z - st.z); st.faceHold = a0 - side * Math.PI / 2; }
+  const gh = GUEST.here && Math.hypot(GUEST.here.x - st.x, GUEST.here.z - st.z) < 32 && Math.random() < +(Q.get('grindguest') ?? 0.6) ? GUEST.here : null;
+  if (gh) GUEST.aimed = true;                                        // ревизор замирает — сноп пойдёт в него
+  if (gh) { a0 = Math.atan2(gh.x - st.x, gh.z - st.z); st.faceHold = a0 - side * Math.PI / 2; }   // в гостя на плате — у него щит
+  else if (hit) { a0 = Math.atan2(hit.st.x - st.x, hit.st.z - st.z); st.faceHold = a0 - side * Math.PI / 2; }
   else { const f = Math.atan2(q.x - st.x, q.z - st.z); st.faceHold = f; a0 = f + side * Math.PI / 2; }
   await wait(0.35);
   let stopFx = () => {}, unheat = () => {};
@@ -3517,14 +3525,16 @@ async function grindWork(c, ref, q, sec) {
     const t0 = T, dur = Math.max(3, sec);
     while (T - t0 < dur) {                                             // шлифует заходами, сноп чуть гуляет
       G.on = true; const tb = T, len = 1.1 + Math.random() * 0.9;
-      while (T - tb < len) { const a = a0 + Math.sin(T * 1.7) * 0.12;
+      while (T - tb < len) {
+        if (gh && GUEST.here) { a0 = Math.atan2(GUEST.here.x - st.x, GUEST.here.z - st.z); st.faceHold = a0 - side * Math.PI / 2; }   // ведёт сноп за ревизором
+        const a = a0 + Math.sin(T * 1.7) * 0.12;
         GRIND.dir.set(Math.sin(a), 0, Math.cos(a)); st.sqV += 0.4;
         for (const o of Object.values(chars)) if (o !== c && o.root.visible && !o.sky && !o.perch && !o.st.fly && !(o.grindT > T)) grindReact(o);
         await wait(1 / 30); }
       G.on = false; await wait(0.3 + Math.random() * 0.35);
     }
   } finally {
-    G.on = false; GRIND.on = false; unheat(); stopFx(); st.squint = false;
+    G.on = false; GRIND.on = false; GUEST.aimed = false; unheat(); stopFx(); st.squint = false;
     st.leanT = 0; puff(q, 12, 0.5, 0x8a8f96);                          // пыль от шлифовки
     await wait(0.6);
     await tween(0.25, k => G.g.scale.setScalar(Math.max(0.01, 1 - ease.in(k))), ease.lin);
@@ -3656,57 +3666,83 @@ async function solderWork(c, ref, q, col, sec) {
     while (T - t1 < 9 && sys.list.length) { smokeHits(c, sys); await wait(1 / 30); }
   } finally { unheat(); sys.stop(); st.leanT = 0; st.squint = false; st.handT = 0; st.handLT = 0; st.faceHold = null; S.dispose(); }
 }
-// ---------- отбойный молоток: Клод долбит у детали — трясётся кадр, подпрыгивают детали вокруг и все на плате,
-// качаются облака в небе; сыплется пыль и крошка
+// ---------- отбойный молоток — абсурдно большой, в два роста Клода: вырастает из пуфа прямо на детали, Клод запрыгивает
+// на него сверху и держится за рукояти. Трясутся только те, кто на плате (детали, персонажи, гости-ревизоры);
+// облака и кресло в небе от платы отдельно — их не трясёт. Сыплется пыль и крошка
 function jackTool(c) {
   const L = col => new THREE.MeshLambertMaterial({color: col}), add = (p, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); p.add(b); return b; };
-  const g = new THREE.Group(), H = c.legH; g.position.set(0, 0, 3.6); c.bodyG.add(g);
-  add(g, 1.8, 3.4, 1.8, L(0xf2c230), 0, 1.0, 0);                        // корпус — жёлтый, чтобы не сливался с Клодом
-  add(g, 1.9, 0.5, 1.9, L(0x2a2d33), 0, 2.4, 0);
-  add(g, 5.6, 0.5, 0.6, L(0x1d1f24), 0, 3.0, 0);                        // рукояти
-  add(g, 0.9, 0.9, 0.9, L(0x8e959e), 0, -1.0, 0);
-  const bit = add(g, 0.35, 2.6, 0.35, L(0xb9bec6), 0, -2.6, 0);         // пика до самой платы
-  const tip = new THREE.Object3D(); tip.position.set(0, -3.9, 0); g.add(tip);
-  g.traverse(m => { m.userData.mx = 1; }); g.scale.setScalar(0.01);
-  return {g, bit, tip, H, dispose: () => c.bodyG.remove(g)};
+  const root = new THREE.Group(), g = new THREE.Group(); root.add(g); scene.add(root);
+  const Y = L(0xf2c230), K = L(0x1d1f24), D = L(0x2a2d33), S = L(0xb9bec6), Gm = L(0x8e959e);
+  add(g, 5.2, 9, 5.2, Y, 0, 9.5, 0);                                     // корпус — жёлтый
+  for (const y of [6.4, 12.6]) add(g, 5.3, 0.7, 5.3, K, 0, y, 0);       // чёрные полосы
+  add(g, 6.2, 1, 6.2, D, 0, 14.5, 0);                                    // крышка — Клод стоит на ней
+  for (const x of [-4.6, 4.6]) add(g, 0.8, 3.4, 0.8, D, x, 16.2, 2.2);   // стойки рукоятей
+  add(g, 10.6, 0.9, 0.9, K, 0, 17.8, 2.2);                               // рукоять поперёк, перед Клодом
+  for (const x of [-4.6, 4.6]) add(g, 1.2, 1.2, 1.4, L(0xd94f3d), x, 17.8, 2.2);   // красные ручки
+  add(g, 3, 2.2, 3, Gm, 0, 4, 0);                                        // патрон
+  const bit = add(g, 1.1, 5, 1.1, S, 0, 0.6, 0);                         // пика — до самой детали
+  add(g, 0.6, 0.8, 0.6, S, 0, -2.2, 0);
+  for (let i = 0; i < 6; i++) add(g, 1, 1, 1, K, -3.2 - i * 0.9, 8 - i * 1.6 + (i > 3 ? (i - 3) * 1.2 : 0), -1.5 - i * 0.5);   // шланг от компрессора
+  const tip = new THREE.Object3D(); tip.position.set(0, -2.6, 0); g.add(tip);
+  root.traverse(m => { m.userData.mx = 1; }); root.scale.setScalar(0.01);
+  return {g: root, body: g, bit, tip, TOP: 15, dispose: () => scene.remove(root)};
 }
 async function jackWork(c, ref, q, col, sec) {
   weldLast = T;
-  const st = c.st, side = Math.random() < 0.5 ? -1 : 1, J = jackTool(c);
-  st.faceHold = Math.atan2(q.x - st.x, q.z - st.z); await wait(0.3);
+  const st = c.st, J = jackTool(c), P0 = V3(st.x, st.y, st.z);
+  const JK = +(Q.get('jacksize') || 1.4), at = V3(q.x, q.y, q.z), base = at.y + 2.6 * JK;   // остриё — на верх детали; &jacksize — размер
+  const faceCam = Math.atan2(cam.position.x - at.x, cam.position.z - at.z);
+  J.g.position.set(at.x, base, at.z); J.g.rotation.y = faceCam;
+  st.faceHold = Math.atan2(at.x - st.x, at.z - st.z); await wait(0.3);
   const near = Object.values(BOARD.parts).filter(P => P.o && Math.hypot(P.box.getCenter(V3()).x - q.x, P.box.getCenter(V3()).z - q.z) < 30)
     .map(P => ({o: P.o, y0: P.o.position.y, k: (1 - Math.hypot(P.box.getCenter(V3()).x - q.x, P.box.getCenter(V3()).z - q.z) / 30)
       / (P.o.parent ? P.o.parent.getWorldScale(V3()).y || 1 : 1)}));            // плата отмасштабирована — прыжок в единицах сцены
-  let on = false, unheat = () => {};
+  let unheat = () => {}, onTop = false;
   const yelled = new Set();
   try {
-    await toolPocketIn(c, J.g, side);
-    st.armsUpT = 0.55; await wait(0.3);
+    // из кармана: пуф — и молоток вырастает на детали во весь рост
+    puff(V3(at.x, base + 6 * JK, at.z), 16, 0.8); blip(0.5, 0.1);
+    await tween(0.55, k => J.g.scale.setScalar(Math.max(0.01, JK * ease.back(k))), ease.lin);
+    SHAKE.a = 0.6; puff(at, 10, 0.6, 0xa89c88);
+    // Клод запрыгивает наверх, лицом к зрителю, руки на рукоятях
+    st.nav = null; st.fly = true; st.armsUpT = 1; st.sqV += 8;
+    const top = () => V3(at.x, base + (J.TOP + J.body.position.y) * JK, at.z), a = V3(st.x, st.y, st.z);
+    await tween(0.7, k => { const b = top(); st.x = mix(a.x, b.x, k); st.z = mix(a.z, b.z, k); st.y = mix(a.y, b.y, k) + 8 * 4 * k * (1 - k);
+      st.faceHold = angLerp(st.faceHold, faceCam, k); }, ease.inOut);
+    onTop = true; st.sqV -= 8; st.armsUpT = 0.55; st.faceHold = faceCam; blip(0.9, 0.05); await wait(0.35);
     unheat = heatPart(ref, 0xc9b28a);
     const t0 = T, dur = Math.max(4, sec); let nb = 0, nd = 0, nh = T + 0.7, lt = T;
-    on = true;
     while (T - t0 < dur) {
       const dt = Math.min(0.05, T - lt); lt = T;
       const hit = T > nh; if (hit) nh = T + 0.6 + Math.random() * 0.5;          // крупный удар — сильнее тряска
-      SHAKE.a = Math.max(SHAKE.a * Math.exp(-dt * 8), hit ? 1.4 : 0.45);
-      J.g.position.y = Math.random() * 0.5; c.bodyG.position.x = (Math.random() - 0.5) * 0.5; st.sqV += (Math.random() - 0.5) * 6;
+      SHAKE.a = Math.max(SHAKE.a * Math.exp(-dt * 8), hit ? 0.9 : 0.25);
+      J.body.position.y = Math.random() * 0.9; J.body.position.x = (Math.random() - 0.5) * 0.3;   // молоток бьёт — ходит вверх-вниз
+      const b = top(); st.x = b.x + (Math.random() - 0.5) * 0.5; st.z = b.z; st.y = b.y + Math.random() * 0.4; st.vy = 0;   // Клод на нём трясётся
+      st.sqV += (Math.random() - 0.5) * 8;
       for (const n of near) n.o.position.y = n.y0 + Math.random() * 0.35 * n.k * (hit ? 2 : 1);   // детали подпрыгивают
+      GUEST.shake = hit ? 1.2 : 0.5;                                    // ревизор на плате — тоже
       if (T > nb) { blip(0.32 + Math.random() * 0.08, 0.035); nb = T + 0.05; }
-      if (T > nd) { const p = J.tip.getWorldPosition(V3()); puff(p, 3, 0.4, 0xa89c88); if (Math.random() < 0.5) puff(p, 2, 0.2, 0x5a5e64); nd = T + 0.12; }
-      for (const o of othersOf(c)) {                                     // все остальные — трясутся и подпрыгивают
-        const r = riderOn(o);
-        if (r) { if (Math.random() < dt * 6) skyJolt(r, V3((Math.random() - 0.5), (Math.random() - 0.3), (Math.random() - 0.5)), hit ? 8 : 4, 0.3); }
-        else if (o.st.ground && Math.random() < dt * (hit ? 8 : 2.5)) { o.st.vy = 4 + Math.random() * 4; o.st.ground = false; o.st.pre = 0; }
+      if (T > nd) { const p = J.tip.getWorldPosition(V3()); puff(p, 4, 0.5, 0xa89c88); if (Math.random() < 0.5) puff(p, 2, 0.25, 0x5a5e64); nd = T + 0.1; }
+      for (const o of othersOf(c)) {                                     // кто на плате — подпрыгивает и машет руками; в небе — нет
+        if (riderOn(o) || o.sky || o.perch) continue;
+        if (o.st.ground && Math.random() < dt * (hit ? 8 : 2.5)) { o.st.vy = 4 + Math.random() * 4; o.st.ground = false; o.st.pre = 0; }
         if (!yelled.has(o)) { yelled.add(o); wait(0.3 + Math.random() * 0.6).then(() => { o.st.flailT = T + 2; grindYelp(o, 'WOA!'); }); }
         if (Math.random() < dt * 0.6) o.st.flailT = T + 0.8;
       }
       await wait(1 / 60);
     }
   } finally {
-    on = false; SHAKE.a = 0; unheat(); st.armsUpT = 0; c.bodyG.position.x = 0; J.g.position.y = 0;
+    SHAKE.a = 0; GUEST.shake = 0; unheat(); J.body.position.set(0, 0, 0);
     for (const n of near) n.o.position.y = n.y0;
     puff(q, 14, 0.6, 0xa89c88);
-    await wait(0.3); await toolPocketOut(c, J.g, side); J.dispose(); st.faceHold = null;
+    if (onTop) {                                                         // спрыгивает обратно, где стоял
+      await wait(0.3); st.armsUpT = 1; const a = V3(st.x, st.y, st.z), y1 = floorAt(P0.x, P0.z);
+      await tween(0.6, k => { st.x = mix(a.x, P0.x, k); st.z = mix(a.z, P0.z, k); st.y = mix(a.y, y1, k) + 5 * 4 * k * (1 - k); }, ease.inOut);
+      st.y = y1; st.vy = -2;
+    }
+    st.fly = false; st.armsUpT = 0; st.sqV -= 6; st.faceHold = null;
+    await tween(0.35, k => J.g.scale.setScalar(Math.max(0.01, JK * (1 - ease.in(k)))), ease.lin);
+    puff(V3(at.x, base + 6, at.z), 14, 0.7); J.dispose();
   }
 }
 // ---------- мультиметр: Клод ставит прибор рядом, тычет щупами в деталь — над ним всплывают показания.
@@ -4791,95 +4827,152 @@ const GUEST_SAY = {
   jlc: ['IN STOCK', 'C5656610 IN STOCK', 'IN STOCK 4667', 'PCB OK', 'DFM OK', 'SHIPPED', '5 PCS'],
   gpt: ['IDEA', '💡', '?', 'HMM...', '👍'],
 };
-const GUEST = {busy: false, last: -1e9, evLast: -1e9};
+const GUEST = {busy: false, last: -1e9, evLast: -1e9, here: null, shake: 0};
+// энергощиты гостей: искры болгарки, влетевшие в сферу щита, отскакивают и быстро гаснут (см. grindFx)
+const SHIELDS = [];
+function makeEnergyShield(R, col) {
+  const g = new THREE.Group();
+  const m = new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide});
+  const w = new THREE.MeshBasicMaterial({color: 0xffffff, wireframe: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending});
+  const geo = new THREE.SphereGeometry(R, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.42);   // купол, макушка — к искрам
+  g.add(new THREE.Mesh(geo, m), new THREE.Mesh(geo, w));
+  g.traverse(o => { o.userData.mx = 1; o.renderOrder = 9; }); g.visible = false; scene.add(g);
+  return {g, m, w, dispose: () => { scene.remove(g); geo.dispose(); m.dispose(); w.dispose(); }};
+}
+// сеть: светящийся импульс бежит от одной детали к другой «по дорожке» (буквой Г, по поверхности), за ним — след
+async function netTrace(a, b, col) {
+  const pts = [], mid = V3(b.x, 0, a.z), path = [a, mid, b], seg = [a.distanceTo(mid), mid.distanceTo(b)], len = seg[0] + seg[1];
+  const lm = new THREE.LineBasicMaterial({color: col, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false});
+  const lg = new THREE.BufferGeometry(), line = new THREE.Line(lg, lm); line.userData.mx = 1; line.renderOrder = 8; scene.add(line);
+  const dot = box(0.9, 0.9, 0.9, new THREE.MeshBasicMaterial({color: 0xffffff})); dot.userData.mx = 1; scene.add(dot);
+  const at = d => { const p = d < seg[0] ? V3().lerpVectors(a, mid, d / seg[0]) : V3().lerpVectors(mid, b, (d - seg[0]) / Math.max(1e-3, seg[1]));
+    p.y = floorAt(p.x, p.z) + 0.35; return p; };
+  await tween(Math.min(2.2, 0.6 + len / 40), k => { const p = at(k * len); dot.position.copy(p); dot.rotation.y = k * 9;
+    pts.push(p); lg.setFromPoints(pts); if (Math.random() < 0.25) puff(p, 1, 0.2, col); }, ease.inOut);
+  scene.remove(dot); blip(2.6, 0.04);
+  await tween(0.8, k => { lm.opacity = 1 - k; }, ease.lin); scene.remove(line); lg.dispose(); lm.dispose();
+}
 async function guestVisit(kind, line) {
   if (GUEST.busy || !BOARD.grid || !GUEST_MAKE[kind]) return;
   GUEST.busy = true; GUEST.last = T;
-  const g = GUEST_MAKE[kind](), ud = g.userData, GS = +(Q.get('guestscale') || 1.9); g.scale.setScalar(GS); ud.top *= GS; scene.add(g);
-  let live = true, bubble = null, blinkT = T + 1.2, tilt = 0;
+  const g = GUEST_MAKE[kind](), ud = g.userData, review = kind !== 'jlc';
+  const GS = review ? +(Q.get('guestscale') || 1.3) : 1.6; g.scale.setScalar(GS); ud.top *= GS; scene.add(g);
+  const col = kind === 'g' ? 0x4285f4 : 0x7fe0c4;
+  let live = true, bubble = null, blinkT = T + 1.2, tilt = 0, cloud = null;
+  if (!review) { cloud = makeCloud(0.42); cloud.position.y = -3.6; cloud.userData.mxKeep = 1; g.add(cloud); ud.top += 0; }   // JLC — на облачке
+  const sh = review ? makeEnergyShield(7.5, col) : null, S = sh ? {c: V3(), r: 7.5, k: 0, hit: -9} : null; if (S) SHIELDS.push(S);
+  const pos = V3(); let look = null;                                    // look — куда смотрит (точка), иначе в камеру
   try {
     const o = skyCenter(), side = V3().crossVectors(V3(CAM_OFF.x, 0, CAM_OFF.z).normalize(), V3(0, 1, 0)), s = Math.random() < 0.5 ? 1 : -1;
-    const H = 30 + Math.max(0, ...Object.values(BOARD.parts || {}).map(q => q.h));
-    const hov = V3(o.x + (Math.random() - 0.5) * o.rx * 0.9, H, o.z + (Math.random() - 0.5) * o.rz * 0.9);
-    const from = hov.clone().addScaledVector(side, s * (o.rx + o.rz + 45)); from.y += 14;
-    const pos = from.clone(); g.position.copy(pos);
+    const top = Math.max(0, ...Object.values(BOARD.parts || {}).map(q => q.h));
+    const H = (review ? 24 : 45) + top;
+    const hov = V3(o.x + (Math.random() - 0.5) * o.rx * 0.6, H, o.z + (Math.random() - 0.5) * o.rz * 0.6);
+    const from = hov.clone().addScaledVector(side, s * (o.rx + o.rz + 45)); from.y += 14; pos.copy(from);
+    let face = 0, shieldDir = V3(0, 0, 1);
     const step = () => {
       if (!live) return;
-      g.position.set(pos.x, pos.y + Math.sin(T * 2.1) * 0.4, pos.z);
-      const face = Math.atan2(cam.position.x - g.position.x, cam.position.z - g.position.z);
+      const jk = review && GUEST.here ? GUEST.shake : 0;               // отбойный молоток трясёт плату — и ревизора над ней
+      g.position.set(pos.x + (Math.random() - 0.5) * jk, pos.y + Math.sin(T * 2.1) * 0.4 + Math.random() * jk, pos.z + (Math.random() - 0.5) * jk);
+      const camF = Math.atan2(cam.position.x - g.position.x, cam.position.z - g.position.z);
+      // сварка: отвернуться спиной к дуге; болгарка в нашу сторону — повернуться к снопу и открыть щит
+      let threat = false;
+      if (S && GRIND.on) { const ux = pos.x - GRIND.p.x, uz = pos.z - GRIND.p.z, d = Math.hypot(ux, uz);
+        threat = d < GRIND.range + 15 && (ux * GRIND.dir.x + uz * GRIND.dir.z) / Math.max(d, 1e-3) > Math.cos(0.5); }
+      S && (S.k = lerp(S.k, threat ? 1 : 0, Math.min(1, (threat ? 8 : 2.5) * 0.033)));
+      if (S && (GUEST.aimed || S.k > 0.05)) pos.y = lerp(pos.y, floorAt(pos.x, pos.z) + 5.5, 0.08);   // искры летят низко — ревизор опускается к плате, щит до самой поверхности
+      let want;
+      if (S && S.k > 0.05) want = Math.atan2(GRIND.p.x - pos.x, GRIND.p.z - pos.z);
+      else if (review && WELD.on) want = Math.atan2(pos.x - WELD.p.x, pos.z - WELD.p.z);
+      else if (look) want = Math.atan2(look.x - pos.x, look.z - pos.z);
+      else want = camF;
+      face = angLerp(face, want, 0.12);
       // диск GPT показывает надпись, а раз в 4 с переворачивается на другую сторону (ребром — только мельком)
       const ph = (T * 0.25) % 1, flip = Math.floor(T * 0.25) + (ph < 0.8 ? 0 : ease.inOut((ph - 0.8) / 0.2));
-      g.rotation.y = ud.turn ? face + Math.PI * flip + Math.sin(T * 1.3) * 0.15 : face + Math.sin(T * 1.3) * 0.25;
+      g.rotation.y = ud.turn && !look && !(S && S.k > 0.05) && !WELD.on ? face + Math.PI * flip : face + Math.sin(T * 1.3) * 0.12;
       g.rotation.z = tilt;
       if (ud.spin) ud.spin.rotation.y = T * 22;
-      const b = T - blinkT; for (const e of ud.eyes || []) e.scale.y = b > 0 && b < 0.13 ? 0.12 : 1;   // моргает
+      const b = T - blinkT; for (const e of ud.eyes || []) e.scale.y = (S && S.k > 0.5) || (review && WELD.on) ? 0.35 : b > 0 && b < 0.13 ? 0.12 : 1;   // жмурится
       if (b > 0.13) blinkT = T + 1.8 + Math.random() * 3;
+      if (S) {
+        S.c.copy(g.position); shieldDir.set(GRIND.p.x - pos.x, (GRIND.p.y - pos.y) * 0.3, GRIND.p.z - pos.z).normalize();
+        sh.g.visible = S.k > 0.02; sh.g.position.copy(g.position); sh.g.quaternion.setFromUnitVectors(V3(0, 1, 0), shieldDir);
+        sh.g.scale.setScalar(Math.max(0.05, ease.back(Math.min(1, S.k))));
+        const fl = Math.exp(-(T - S.hit) * 10);
+        sh.m.opacity = S.k * (0.22 + 0.06 * Math.sin(T * 20) + 0.35 * fl); sh.w.opacity = S.k * (0.3 + 0.5 * fl);
+        if (threat && !S.was) { blip(2.8, 0.08); blip(3.4, 0.06); } S.was = threat;
+      }
       if (bubble) { bubble.position.set(g.position.x, g.position.y + ud.top + 0.6, g.position.z); bubble.quaternion.copy(cam.quaternion); }
       sceneRAF(step);
     };
     step();
     const say = async (text, sec = 1.6) => {
-      const b = makeBubble(String(text)), S = 2; b.scale.setScalar(S); b.userData.mxKeep = 1; scene.add(b); bubble = b;
+      const b = makeBubble(String(text)), Sb = 2; b.scale.setScalar(Sb); b.userData.mxKeep = 1; scene.add(b); bubble = b;
       const Ls = b.userData.letters; Ls.forEach(L => L.scale.setScalar(0.001));
       await tween(0.25, k => b.userData.body.scale.setScalar(Math.max(0.001, ease.back(k))), ease.lin);
       for (const L of Ls) { blip(ud.voice); tween(0.14, k => L.scale.setScalar(Math.max(0.001, ease.back(k))), ease.lin); await wait(0.1); }
       for (let i = 0; i < 3; i++) { blip(ud.voice * 1.2, 0.035); await wait(0.08); }
       await wait(sec);
-      await tween(0.18, k => b.scale.setScalar(Math.max(0.001, S * (1 - k))), ease.in);
+      await tween(0.18, k => b.scale.setScalar(Math.max(0.001, Sb * (1 - k))), ease.in);
       puff(b.position.clone().add(V3(0, 1.4, 0)), 8, 0.4); scene.remove(b); bubble = null;
     };
-    // прилёт: по дуге сбоку, с наклоном в сторону полёта
-    const a = from.clone();
-    await tween(2.0, k => { pos.lerpVectors(a, hov, k); pos.y += Math.sin(k * Math.PI) * 4; tilt = s * 0.35 * (1 - k); }, ease.out);
-    tilt = 0; puff(pos.clone().add(V3(0, -3, 0)), 6, 0.4);
-    const busy = c => typeof TL !== 'undefined' && TL.busy && TL.busy.has(c);
-    for (const c of Object.values(chars)) if (c.root.visible && !c.sky && !busy(c) && c.st.faceHold == null) {   // свободные оглядываются на гостя
-      const fh = Math.atan2(pos.x - c.st.x, pos.z - c.st.z); c.st.faceHold = fh;
-      wait(2.5).then(() => { if (c.st.faceHold === fh) c.st.faceHold = null; });
-    }
-    if (kind === 'jlc') {
-      await say(line || GUEST_SAY.jlc[Math.floor(Math.random() * GUEST_SAY.jlc.length)]);
-      // сбрасывает посылку с деталями: коробочка падает на плату, подпрыгивает и исчезает в облачке
-      const refs = Object.keys(BOARD.parts || {}), r = refs[Math.floor(Math.random() * refs.length)];
-      if (r) {
-        const bx = BOARD.parts[r].box, tgt = bx.getCenter(V3()); tgt.y = bx.max.y + 0.6;
-        const p = new THREE.Group(); p.userData.mxKeep = 1;
-        p.add(box(2.2, 1.2, 2.2, new THREE.MeshLambertMaterial({color: 0xf6f7fa})));
-        const st2 = box(2.24, 0.3, 2.24, new THREE.MeshLambertMaterial({color: 0x1f5bd8})); p.add(st2);
-        p.scale.setScalar(1.4); scene.add(p); const p0 = pos.clone().add(V3(0, -3.5 * GS, 0)); blip(0.6, 0.08);
-        await tween(0.9, k => { p.position.lerpVectors(p0, tgt, k); p.position.y = mix(p0.y, tgt.y, k * k); p.rotation.y = k * 3; }, ease.lin);
-        puff(tgt, 8, 0.5); const unheat = heatPart(r, 0x1f5bd8);
-        await tween(0.35, k => { p.position.y = tgt.y + Math.sin(k * Math.PI) * 1.5; }, ease.lin);
-        await wait(0.4); puff(tgt, 10, 0.5); scene.remove(p); unheat();
-      }
-    } else if (kind === 'g') {
-      // аудит: лучом проверяет несколько деталей, потом вердикт
-      const refs = Object.keys(BOARD.parts || {}).sort(() => Math.random() - 0.5).slice(0, 3);
-      const bm = new THREE.MeshBasicMaterial({color: 0x9fc4ff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide});
+    const pause = async () => { while (WELD.on || GUEST.aimed || (S && S.k > 0.3)) await wait(0.2); };   // переждать сварку и сноп искр
+    const fly = async (to, sec, e = ease.inOut) => { const a = pos.clone(), dx = to.x - a.x;
+      await tween(sec, k => { pos.lerpVectors(a, to, k); tilt = -Math.sign(dx) * 0.25 * Math.sin(k * Math.PI) * Math.min(1, Math.abs(dx) / 10); }, e); tilt = 0; };
+
+    if (!review) {
+      // JLC пролетает на облачке высоко над платой и на ходу сообщает новость — к нам не спускается
+      const to = hov.clone().addScaledVector(side, -s * (o.rx + o.rz + 45)); to.y += 6; const a = from.clone();
+      const words = say(line || GUEST_SAY.jlc[Math.floor(Math.random() * GUEST_SAY.jlc.length)], 2.4);
+      await tween(9, k => { pos.lerpVectors(a, to, k); pos.y += Math.sin(k * Math.PI) * -8; }, ease.lin);
+      await words;
+    } else {
+      // ревизия: G и GPT спускаются на плату и облетают детали — луч на каждую, иногда ведут взглядом сеть к следующей
+      await fly(hov, 2.0, ease.out); puff(pos.clone().add(V3(0, -3, 0)), 6, 0.4);
+      const busy = c => typeof TL !== 'undefined' && TL.busy && TL.busy.has(c);
+      for (const c of Object.values(chars)) if (c.root.visible && !c.sky && !busy(c) && c.st.faceHold == null) {   // свободные оглядываются на гостя
+        const fh = Math.atan2(pos.x - c.st.x, pos.z - c.st.z); c.st.faceHold = fh; wait(2.5).then(() => { if (c.st.faceHold === fh) c.st.faceHold = null; }); }
+      await say(kind === 'g' ? 'REVIEW' : '...', 0.4);
+      GUEST.here = pos;
+      const all = Object.keys(BOARD.parts || {}); if (!all.length) throw 0;
+      const n = +(Q.get('reviewn') || 7), stops = []; let cur = all[Math.floor(Math.random() * all.length)];
+      for (let i = 0; i < n; i++) { stops.push(cur);                     // следующая — одна из ближайших ещё не осмотренных: обход идёт по плате, а не скачками
+        const c0 = BOARD.parts[cur].box.getCenter(V3());
+        const near = all.filter(r => !stops.includes(r)).map(r => [r, BOARD.parts[r].box.getCenter(V3()).distanceTo(c0)]).sort((x, y) => x[1] - y[1]).slice(0, 4);
+        if (!near.length) break; cur = near[Math.floor(Math.random() * near.length)][0]; }
+      const bm = new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide});
       const bg = new THREE.CylinderGeometry(0.3, 1, 1, 20, 1, true); bg.translate(0, -0.5, 0);
-      const beam = new THREE.Mesh(bg, bm); beam.renderOrder = 6; scene.add(beam); const DOWN = V3(0, -1, 0);
-      let bad = 0;
-      for (const r of refs) {
+      const beam = new THREE.Mesh(bg, bm); beam.renderOrder = 6; beam.visible = false; scene.add(beam); const DOWN = V3(0, -1, 0);
+      let bad = 0, prev = null;
+      for (const r of stops) {
+        await pause();
         const bx = BOARD.parts[r].box, tgt = bx.getCenter(V3()); tgt.y = bx.max.y + 0.05;
-        const rad = Math.max(2, Math.min(5, bx.getSize(V3()).length() * 0.6)), unheat = heatPart(r, 0x4285f4);
-        await tween(0.8, () => { const d = V3().subVectors(tgt, g.position); beam.position.copy(g.position);
+        const over = tgt.clone().add(V3(4, 0, 4)); over.y = tgt.y + 9;   // зависает чуть сбоку над деталью
+        look = tgt; await fly(over, Math.min(1.6, 0.5 + over.distanceTo(pos) / 30));
+        await pause();
+        const rad = Math.max(2, Math.min(5, bx.getSize(V3()).length() * 0.6)), unheat = heatPart(r, col); beam.visible = true;
+        await tween(0.9, () => { const d = V3().subVectors(tgt, g.position); beam.position.copy(g.position);
           beam.quaternion.setFromUnitVectors(DOWN, d.clone().normalize()); beam.scale.set(rad, d.length(), rad); bm.opacity = 0.25 + 0.15 * Math.sin(T * 12); }, ease.lin);
-        const isBad = Math.random() < 0.3; bad += isBad; puff(tgt, 4, 0.3, isBad ? 0xff5a5a : 0x9fc4ff); unheat();
+        beam.visible = false; unheat();
+        const isBad = Math.random() < 0.18; bad += isBad; puff(tgt, 5, 0.35, isBad ? 0xff5a5a : col);
+        if (isBad) { blip(0.7, 0.1); await say('?', 0.2); }
+        if (prev && Math.random() < 0.5) { await pause(); look = prev; await netTrace(tgt, prev, col); }   // проверяет сеть к прошлой детали
+        prev = tgt.clone();
       }
-      scene.remove(beam); bg.dispose(); bm.dispose();
-      await say(bad ? bad + ' ISSUE' + (bad > 1 ? 'S' : '') : 'AUDIT OK', 1.4);
-    } else if (kind === 'gpt') {
-      await say('...', 0.5);
-      await say(line || GUEST_SAY.gpt[Math.floor(Math.random() * GUEST_SAY.gpt.length)]);
-      const B = chars.brain;
-      if (B && B.root.visible && B.root.scale.x > 0.5) B.act.say(['🤝', '👍', '💡', '!'][Math.floor(Math.random() * 4)], 0.6).catch(() => {});   // Мозг отвечает
-      await wait(1.2);
+      scene.remove(beam); bg.dispose(); bm.dispose(); look = null; GUEST.here = null;
+      await fly(hov, 1.4);
+      if (kind === 'g') await say(bad ? bad + ' ISSUE' + (bad > 1 ? 'S' : '') : 'REVIEW OK', 1.4);
+      else {
+        await say(bad ? bad + ' NOTES' : (line || ['LGTM', '👍', '💡', 'IDEA'][Math.floor(Math.random() * 4)]), 1.4);
+        const B = chars.brain;
+        if (B && B.root.visible && B.root.scale.x > 0.5) B.act.say(['🤝', '👍', '💡', '!'][Math.floor(Math.random() * 4)], 0.6).catch(() => {});   // Мозг отвечает
+        await wait(1.0);
+      }
+      const b0 = pos.clone(), to = pos.clone().addScaledVector(side, -s * (o.rx + o.rz + 45)); to.y += 18; blip(ud.voice * 1.4, 0.06);
+      await tween(1.7, k => { pos.lerpVectors(b0, to, k); tilt = -s * 0.35 * Math.min(1, k * 3); }, ease.in);
     }
-    // улёт: в другую сторону и вверх
-    const b0 = pos.clone(), to = pos.clone().addScaledVector(side, -s * (o.rx + o.rz + 45)); to.y += 18; blip(ud.voice * 1.4, 0.06);
-    await tween(1.7, k => { pos.lerpVectors(b0, to, k); tilt = -s * 0.35 * Math.min(1, k * 3); }, ease.in);
-  } catch (err) { console.error(err); }
-  finally { live = false; if (bubble) scene.remove(bubble); scene.remove(g); GUEST.busy = false; }
+  } catch (err) { if (err) console.error(err); }
+  finally { live = false; GUEST.here = null; if (bubble) scene.remove(bubble); scene.remove(g);
+    if (S) { SHIELDS.splice(SHIELDS.indexOf(S), 1); sh.dispose(); } GUEST.busy = false; }
 }
 // повод в ленте: упомянули завод, GPT или Gemini (запрос «Gemini …» и так зовёт G через Мозга)
 function guestHook(e) {
@@ -4906,7 +4999,23 @@ if (Q.has('guestdemo')) (async () => {
   await wait(+(Q.get('tooldelay') || 3));
   for (const k of (Q.get('guestdemo') || 'jlc,g,gpt').split(',')) {
     try { fetch('/log', {method: 'POST', body: 'guestdemo ' + k + ' ' + T.toFixed(1)}); } catch (e) {}
-    await guestVisit(k); await wait(1.5);
+    const v = guestVisit(k);
+    // &guesttool=grind|weld — пока гость на плате, Клод берётся за инструмент (проверка щита и «отвернуться»)
+    const TLs = (Q.get('guesttool') || '').split(','), tool = TLs[(guestVisit.n = (guestVisit.n ?? -1) + 1) % TLs.length], C = chars.clawd;
+    if (tool && k !== 'jlc' && C && RARE_WORK[tool]) {
+      while (!GUEST.here && GUEST.busy) await wait(0.2);
+      if (GUEST.here) { await wait(2);
+        if (typeof TL !== 'undefined' && TL.busy) TL.busy.add(C); await tlHalt(C);
+        let best = null, bd = 1e9;                                       // деталь в 12–22 от гостя, ближайшая к Клоду
+        for (const [r, P] of Object.entries(BOARD.parts)) { const q = P.box.getCenter(V3()), dg = Math.hypot(q.x - GUEST.here.x, q.z - GUEST.here.z);
+          const d = Math.hypot(q.x - C.st.x, q.z - C.st.z) + (dg < 12 || dg > 22 ? 1e4 : 0); if (d < bd) { bd = d; best = r; } }
+        if (bd % 1e4 > 14) await C.act.goto(best, 9);
+        const P = BOARD.parts[best], q = P.box.getCenter(V3()); q.y = P.box.max.y + 0.3;
+        fetch('/log', {method: 'POST', body: 'guesttool ' + tool + ' ' + T.toFixed(1)}).catch(() => {});
+        await RARE_WORK[tool](C, best, q, 0xffffff, 5);
+        if (typeof TL !== 'undefined' && TL.busy) TL.busy.delete(C); }
+    }
+    await v; await wait(1.5);
   }
 })();
 // ---------- «Звёздные войны» (стиль станция): световые мечи
