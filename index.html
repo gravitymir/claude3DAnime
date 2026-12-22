@@ -34,15 +34,15 @@
   #vcube.matrix button { background: rgba(0,10,4,.88); color: #3cff78; border-color: #3cff7866; box-shadow: 0 0 6px #3cff7844; }
   #vcube.matrix button:hover { color: #d8ffe0; border-color: #3cff78; box-shadow: 0 0 10px #3cff78; }
   /* ширина — как у куба вида вместе с кнопками по бокам: 120 + 2×34, правый край — как у кнопок справа */
-  #stylebar { position: fixed; right: 18px; top: 335px; width: 188px; z-index: 6; font: 13px system-ui, sans-serif; }
-  #stylebar .sb { width: 100%; background: rgba(22,27,34,.9); color: #e6edf3; border: 1px solid #58a6ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+  #stylebar, #povbar { position: fixed; right: 18px; top: 335px; width: 188px; z-index: 6; font: 13px system-ui, sans-serif; }
+  #stylebar .sb, #povbar .sb { width: 100%; background: rgba(22,27,34,.9); color: #e6edf3; border: 1px solid #58a6ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
   /* цвета — как у кнопок куба в этом стиле */
-  #stylebar.cyber .sb { background: rgba(26,8,48,.9); color: #5fe8ff; border-color: #ff3ccd; box-shadow: 0 0 8px #ff3ccd66; }
-  #stylebar.galv .sb { background: linear-gradient(135deg, #e9edf2, #9aa1aa); color: #2c3036; border-color: #6c727b; }
-  #stylebar.xray .sb { background: rgba(20,24,30,.75); color: #dfeaf5; border-color: #8f99a4aa; }
-  #stylebar.station .sb { background: linear-gradient(135deg, #8d9299, #4c5057); color: #ffe8a5; border-color: #2c2f34; }
-  #stylebar.matrix .sb { background: rgba(0,10,4,.9); color: #3cff78; border-color: #3cff7899; box-shadow: 0 0 8px #3cff7844; }
-  #stylebar.xray .menu { background: #12161c; border-color: #8f99a466; }
+  #stylebar.cyber .sb, #povbar.cyber .sb { background: rgba(26,8,48,.9); color: #5fe8ff; border-color: #ff3ccd; box-shadow: 0 0 8px #ff3ccd66; }
+  #stylebar.galv .sb, #povbar.galv .sb { background: linear-gradient(135deg, #e9edf2, #9aa1aa); color: #2c3036; border-color: #6c727b; }
+  #stylebar.xray .sb, #povbar.xray .sb { background: rgba(20,24,30,.75); color: #dfeaf5; border-color: #8f99a4aa; }
+  #stylebar.station .sb, #povbar.station .sb { background: linear-gradient(135deg, #8d9299, #4c5057); color: #ffe8a5; border-color: #2c2f34; }
+  #stylebar.matrix .sb, #povbar.matrix .sb { background: rgba(0,10,4,.9); color: #3cff78; border-color: #3cff7899; box-shadow: 0 0 8px #3cff7844; }
+  #stylebar.xray .menu, #povbar.xray .menu { background: #12161c; border-color: #8f99a466; }
   /* пульт ленты — под кнопкой стиля, той же ширины; кнопки — как у куба вида */
   #player { position: fixed; right: 18px; top: 380px; width: 188px; z-index: 5; font: 12px system-ui, sans-serif; color: #9aa4b2; user-select: none; }
   #player .row { display: flex; gap: 6px; }
@@ -64,14 +64,17 @@
   #player.station .fill { background: #ffd27a; } #player.station .knob { background: #fff4d8; } #player.station .dates b { color: #ffd27a; }
   #player.matrix button, #player.matrix .bar { background: rgba(0,10,4,.88); color: #3cff78; border-color: #3cff7866; box-shadow: 0 0 6px #3cff7844; }
   #player.matrix .fill { background: #1f8a44; } #player.matrix .knob { background: #3cff78; } #player.matrix .dates b, #player.matrix .dates { color: #3cff78; }
-  #stylebar.xray .menu button { background: #1a1f26; color: #dfeaf5; }
-  #stylebar.xray .menu button.sel { border-color: #dfeaf5; box-shadow: 0 0 8px #dfeaf544; }
-  #stylebar .menu { position: absolute; right: 0; top: 38px; width: 300px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 6px; }
-  #stylebar .menu button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 10px; background: #1c2129; color: #e6edf3;
+  #stylebar.xray .menu button, #povbar.xray .menu button { background: #1a1f26; color: #dfeaf5; }
+  #stylebar.xray .menu button.sel, #povbar.xray .menu button.sel { border-color: #dfeaf5; box-shadow: 0 0 8px #dfeaf544; }
+  #stylebar .menu, #povbar .menu { position: absolute; right: 0; top: 38px; width: 300px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 6px; }
+  #stylebar .menu button, #povbar .menu button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 10px; background: #1c2129; color: #e6edf3;
     border: 1px solid #30363d; border-radius: 8px; cursor: pointer; font: inherit; }
-  #stylebar .menu button small { display: block; color: #8b949e; font-size: 11px; margin-top: 2px; }
-  #stylebar .menu button:hover { border-color: #58a6ff; }
-  #stylebar .menu button.sel { border-color: #3cff78; box-shadow: 0 0 8px #3cff7855; }
+  #stylebar .menu button small, #povbar .menu button small { display: block; color: #8b949e; font-size: 11px; margin-top: 2px; }
+  #stylebar .menu button:hover, #povbar .menu button:hover { border-color: #58a6ff; }
+  #stylebar .menu button.sel, #povbar .menu button.sel { border-color: #3cff78; box-shadow: 0 0 8px #3cff7855; }
+  #povbar { top: 375px; z-index: 5; }
+  #povbar .menu .tp { display: block; margin: 8px 4px 2px; color: #e6edf3; cursor: pointer; }
+  #povbar .menu .tp small { display: block; color: #8b949e; font-size: 11px; margin: 2px 0 0 22px; }
 </style>
 </head>
 <body>
@@ -119,6 +122,12 @@ const scene = new THREE.Scene();
 const VIEW = +Q.get('view') || (BOARD_MODE ? 56 : 40);                    // ширина кадра в «пикселях» персонажа
 const cam = new THREE.OrthographicCamera(-VIEW / 2, VIEW / 2, VIEW / 2 * H / W, -VIEW / 2 * H / W, 1, 1200);
 const CAM_OFF = new THREE.Vector3(30, 26, 40);
+// камера от лица персонажа (&pov=clawd|octo|brain|term|guest, &povmode=tp — от третьего лица): перспективная;
+// VC — камера, которой рисуется кадр (по ней разворачиваются подписи и облачка); подписи ленты — на слое 1, их
+// всегда дорисовывает ортокамера поверх, поэтому верх и низ кадра те же при любом виде
+const pcam = new THREE.PerspectiveCamera(70, W / H, 0.2, 4000);
+var VC = cam;
+cam.layers.enable(1);
 let camFollow = true, camX = 0, camZ = 0, camAuto = 1, camUser = 1;
 const CAM_K = 1 / (+Q.get('camfar') || 1.2);   // камера на 20% дальше (&camfar=1 — как было, &camfar=1.5 — ещё дальше)
 // камера мышью, как в Blender: колесо — ближе/дальше, зажатое колесо — вращать вокруг сцены,
@@ -1194,7 +1203,15 @@ function sceneRAF(f) { SCENE_Q.push(f); }
 function draw() {
   const q = SCENE_Q; SCENE_Q = []; for (const f of q) { try { f(); } catch (e) { console.error(e); } }
   if (HERO && Q.get('heroes') !== '0' && Object.values(chars).some(c => !c.mxDone)) { MX.t = 1; mxSweep(0); }   // новый герой — сразу в стиле, до первого кадра
-  if (MX.comp) MX.comp.render(); else renderer.render(scene, cam); }
+  povApply();
+  const me = VC !== cam && POV.self && POV.self.visible ? POV.self : null; if (me) me.visible = false;
+  if (MX.comp) { MX.rp.camera = VC; MX.comp.render(); } else renderer.render(scene, VC);
+  if (me) me.visible = true;
+  if (VC !== cam) {                                     // подписи ленты (слой 1) — ортокамерой поверх кадра
+    const bgS = scene.background, ac = renderer.autoClear; scene.background = null; renderer.autoClear = false; renderer.clearDepth();
+    cam.layers.set(1); renderer.render(scene, cam); cam.layers.set(0); cam.layers.enable(1);
+    scene.background = bgS; renderer.autoClear = ac;
+  } }
 async function mxBloom() {
   if (!LOOK || !LOOK.bloom || Q.get('bloom') === '0') return;
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
@@ -1206,7 +1223,7 @@ async function mxBloom() {
   const rt = new THREE.WebGLRenderTarget(size.x * pr, size.y * pr, {type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat});
   const comp = new THREE.EffectComposer(renderer, rt);
   comp.setPixelRatio(pr); comp.setSize(size.x, size.y);
-  comp.addPass(new THREE.RenderPass(scene, cam));
+  comp.addPass(MX.rp = new THREE.RenderPass(scene, cam));
   comp.addPass(new THREE.UnrealBloomPass(size, +(Q.get('bloom') || 0.6), 0.35, LOOK.bloom));
   comp.addPass(new THREE.ShaderPass(THREE.GammaCorrectionShader));   // рендер в буфер — без sRGB, кодируем в конце
   MX.comp = comp;
@@ -2139,7 +2156,7 @@ function updateProps(dt) {
     c.liftK += c.liftV * dt;
     if (!c.banner) continue;
     const p = c.holdPos(); c.banner.position.set(p.x, p.y + 1.3 + c.liftK + Math.sin(T * 3) * 0.15, p.z + 0.5);
-    c.banner.quaternion.copy(cam.quaternion);           // хэш коммита всегда лицом к камере, как её ни поверни
+    c.banner.quaternion.copy(VC.quaternion);           // хэш коммита всегда лицом к камере, как её ни поверни
   }
   for (let i = puffs.length - 1; i >= 0; i--) {
     const p = puffs[i]; p.t += dt;
@@ -2448,7 +2465,7 @@ function makeChar(name, kind, x0) {
       const g = makeBubble(String(text)), S = 2; g.scale.setScalar(S); scene.add(g);
       g.rotation.y = Math.atan2(CAM_OFF.x, CAM_OFF.z);                    // лицом к зрителю
       let live = true;
-      const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9 + Math.sin(T * 6) * 0.08, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
+      const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9 + Math.sin(T * 6) * 0.08, p.z); g.quaternion.copy(VC.quaternion); sceneRAF(follow); };
       follow();
       const Ls = g.userData.letters; Ls.forEach(L => L.scale.setScalar(0.001));
       await tween(0.25, k => { g.userData.body.scale.setScalar(Math.max(0.001, ease.back(k))); }, ease.lin);
@@ -2883,6 +2900,72 @@ function camApply(dt, L = Object.values(chars)) {
   cam.lookAt(camX + camPan.x + jx, 3 + camPan.y + jy, camZ + camPan.z + jz);
   try { if (DAY.place && DAY.sunG.parent) DAY.place(); } catch (e) {}   // солнце и луна — по уже сдвинутой камере
 }
+// ---------- камера от лица персонажа: &pov=clawd|octo|brain|term|guest; &povmode=tp — от третьего лица (чуть сзади
+// и сверху), иначе — его глазами. Переключается и меню «🎥 Камера» под стилем. Кого нет в кадре — обычный обзор
+const POV = {who: (Q.get('pov') || '').toLowerCase(), tp: Q.get('povmode') === 'tp', lt: 0, yaw: null, p: V3(), at: V3(), on: false};
+function povTarget() {
+  if (POV.who === 'guest') { const g = GUEST.g; return g && g.parent ? {o: g, h: (g.userData.top || 6), d: 3, y0: 0, eyeH: (g.userData.top || 6) * 0.45} : null; }
+  const c = chars[POV.who]; if (!c || !c.root.visible || c.root.scale.x < 0.05) return null;
+  return {o: c.bodyG, h: c.bodyH + (c.legH || 0), d: Math.max(c.hd || 2.2, 2.2), y0: 0, eyeH: c.bodyH * 0.62, c, sky: !!c.sky, self: c.root};
+}
+function povApply() {
+  const dt = Math.min(0.1, Math.max(0, T - POV.lt)); POV.lt = T;
+  let tg = null; try { tg = POV.who && povTarget(); } catch (e) {}          // до старта (гости, плата) — ещё обзор
+  if (!tg) { VC = cam; POV.on = false; return; }
+  tg.o.updateMatrixWorld();
+  const q = tg.o.getWorldQuaternion(new THREE.Quaternion()), fwd = V3(0, 0, 1).applyQuaternion(q); fwd.y = 0;
+  if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, 1); fwd.normalize();
+  const head0 = tg.o.localToWorld(V3(0, tg.eyeH, 0));
+  // в небе (облако, кресло) — смотрит на плату: вид оттуда, а не в пустое небо
+  if (tg.sky && BOARD.grid) { const o = skyCenter(); fwd.set(o.x - head0.x, 0, o.z - head0.z); if (fwd.lengthSq() < 1) fwd.set(0, 0, -1); fwd.normalize(); }
+  const yaw = Math.atan2(fwd.x, fwd.z), snap = !POV.on;
+  POV.yaw = snap || POV.yaw == null ? yaw : angLerp(POV.yaw, yaw, dt * (POV.tp ? 2.5 : 5));
+  const f = V3(Math.sin(POV.yaw), 0, Math.cos(POV.yaw));
+  const sc = tg.o.getWorldScale(V3()).y || 1;
+  const head = tg.o.localToWorld(V3(0, tg.eyeH, 0));
+  const fl = BOARD.grid ? floorAt(head.x, head.z) : 0, alt = Math.max(0, head.y - fl);   // высота над платой
+  let p, at;
+  if (!POV.tp) {                                     // глазами: чуть впереди лица, взгляд вниз — тем круче, чем выше
+    p = head.clone().addScaledVector(f, tg.d * sc + 0.4);
+    const pitch = tg.sky ? Math.atan2(alt, Math.max(10, Math.hypot(skyCenter().x - head.x, skyCenter().z - head.z))) : 0.16 + Math.min(0.55, alt / 70);
+    at = p.clone().addScaledVector(f, Math.cos(pitch) * 20); at.y -= Math.sin(pitch) * 20;
+    pcam.fov = +(Q.get('povfov') || 72);
+  } else {                                           // от третьего лица: сзади и сверху, смотрит через плечо вперёд
+    const h = tg.h * sc, D = h * 2 + 12;
+    p = head.clone().addScaledVector(f, -D); p.y += h * (tg.sky ? 1.6 : 0.8) + (tg.sky ? 10 : 5);   // над спинкой кресла и облаком
+    at = head.clone().addScaledVector(f, tg.sky ? 16 : 10); at.y -= tg.sky ? 8 : 1.5;
+    pcam.fov = +(Q.get('povfov') || 60);
+  }
+  if (BOARD.grid) p.y = Math.max(p.y, floorAt(p.x, p.z) + 1.2);
+  const k = snap ? 1 : Math.min(1, dt * (POV.tp ? 4 : 14));
+  POV.p.lerp(p, k); POV.at.lerp(at, k); if (snap) { POV.p.copy(p); POV.at.copy(at); }
+  const shk = SHAKE.a > 0.01 ? SHAKE.a * 0.5 : 0;
+  pcam.position.copy(POV.p).add(V3(shk * (Math.random() - 0.5), shk * (Math.random() - 0.5), shk * (Math.random() - 0.5)));
+  pcam.aspect = W / H; pcam.updateProjectionMatrix(); pcam.lookAt(POV.at);
+  VC = pcam; POV.on = true; POV.self = POV.tp ? null : tg.self;   // глазами — себя не видно
+  try { if (DAY.place && DAY.sunG.parent) DAY.place(); } catch (e) {}
+}
+// меню «🎥 Камера ▾» под стилем: от чьего лица смотреть, и галочка «от третьего лица»
+{
+  const NAMES = [['', '🎥 Обзор', 'вся плата, как обычно'], ['clawd', '🦀 Клод', 'Клод'], ['octo', '🐙 Осьминожек', 'с облака'],
+    ['brain', '🧠 Мозг', 'из кресла'], ['term', '💻 Терминальчик', ''], ['guest', '🛸 Гость', 'G, GPT или JLC, кто прилетел; без гостя — обзор']]
+    .filter(([k]) => !k || k === 'guest' || chars[k]);
+  const bar = document.createElement('div'); bar.id = 'povbar'; bar.className = (Q.get('style') || 'galv').toLowerCase();
+  const label = () => (NAMES.find(n => n[0] === POV.who) || NAMES[0])[1];
+  bar.innerHTML = `<button class="sb"></button><div class="menu" hidden>` +
+    NAMES.map(([k, t, d]) => `<button data-pov="${k}">${t}${d ? `<small>${d}</small>` : ''}</button>`).join('') +
+    `<label class="tp"><input type="checkbox"> от третьего лица <small>камера чуть сзади, а не глазами</small></label></div>`;
+  document.body.appendChild(bar);
+  const menu = bar.querySelector('.menu'), sb = bar.querySelector('.sb'), cb = bar.querySelector('input');
+  const sync = () => { sb.textContent = `${label()}${POV.who && POV.tp ? ' · 3-е' : ''} ▾`; cb.checked = POV.tp;
+    menu.querySelectorAll('[data-pov]').forEach(b => b.classList.toggle('sel', b.dataset.pov === POV.who));
+    const u = new URL(location.href); if (POV.who) u.searchParams.set('pov', POV.who); else u.searchParams.delete('pov');
+    if (POV.tp) u.searchParams.set('povmode', 'tp'); else u.searchParams.delete('povmode'); history.replaceState(null, '', u.href); };
+  sb.onclick = () => { menu.hidden = !menu.hidden; };
+  menu.onclick = e => { const b = e.target.closest('[data-pov]'); if (!b) return; POV.who = b.dataset.pov; POV.on = false; sync(); };
+  cb.onchange = () => { POV.tp = cb.checked; POV.on = false; sync(); };
+  sync();
+}
 camX = Object.values(chars).reduce((a, c) => a + c.st.x, 0) / Object.values(chars).length;
 applyBg();
 
@@ -2942,7 +3025,7 @@ function tlHud() {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(VIEW, hh),
     new THREE.MeshBasicMaterial({map: tex, transparent: true, depthTest: false, depthWrite: false}));
   m.renderOrder = 999; m.position.set(0, -VIEW / 2 * H / W + hh / 2, -3);
-  cam.add(m); scene.add(cam);
+  m.layers.set(1); cam.add(m); scene.add(cam);
   return TL.hud = {cv, g: cv.getContext('2d'), tex, mesh: m, y0: m.position.y};
 }
 // цвета верхней панели и подписи событий — под стиль сцены (как кнопки куба и переключатель стиля)
@@ -3463,7 +3546,7 @@ async function grindYelp(c, text = 'WOA!') {
   if (c.kind === 'octo' && Q.get('octosay') !== '1') return;
   const g = makeBubble(text), S = 2; g.scale.setScalar(0.001); scene.add(g);
   let live = true;
-  const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
+  const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(VC.quaternion); sceneRAF(follow); };
   follow();
   await tween(0.18, k => g.scale.setScalar(Math.max(0.001, S * ease.back(k))), ease.lin);
   await wait(0.9);
@@ -3781,7 +3864,7 @@ async function meterWork(c, ref, q, col, sec) {
   let bub = null;
   const show = async (txt, sec2) => {                                  // показания — облачком над Клодом
     const g = makeBubble(txt), S = 2; g.scale.setScalar(0.001); scene.add(g); bub = g;
-    let live = true; const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(cam.quaternion); sceneRAF(follow); };
+    let live = true; const follow = () => { if (!live) return; const p = c.holdPos(); g.position.set(p.x, p.y + 0.9, p.z); g.quaternion.copy(VC.quaternion); sceneRAF(follow); };
     follow(); await tween(0.15, k => g.scale.setScalar(Math.max(0.001, S * ease.back(k))), ease.lin);
     await wait(sec2); await tween(0.12, k => g.scale.setScalar(Math.max(0.001, S * (1 - k))), ease.in); live = false; scene.remove(g); bub = null;
   };
@@ -4122,12 +4205,13 @@ function dayStep(dt) {
   // дуга в плоскости экрана (камера ортогональная): всегда в кадре, за платой, при любом зуме и повороте
   // ставится после того, как камера в этом кадре сдвинулась (иначе при вращении луна отстаёт на кадр и дёргается)
   DAY.place = () => { if (!DAY.sunG.visible && !DAY.moonG.visible) return;
-  cam.updateMatrixWorld();
-  const hw = VIEW / 2 / cam.zoom, hh2 = hw * H / W;
-  const fw = V3(0, 0, -1).applyQuaternion(cam.quaternion), rt = V3(1, 0, 0).applyQuaternion(cam.quaternion), up = V3(0, 1, 0).applyQuaternion(cam.quaternion);
-  const base = cam.position.clone().addScaledVector(fw, cam.far * 0.8);
+  const C = VC; C.updateMatrixWorld();
+  const dd = C.isPerspectiveCamera ? 1500 : C.far * 0.8;                  // с перспективой — вдали, в том же месте экрана
+  const hw = C.isPerspectiveCamera ? dd * Math.tan(C.fov * Math.PI / 360) * W / H : VIEW / 2 / C.zoom, hh2 = hw * H / W;
+  const fw = V3(0, 0, -1).applyQuaternion(C.quaternion), rt = V3(1, 0, 0).applyQuaternion(C.quaternion), up = V3(0, 1, 0).applyQuaternion(C.quaternion);
+  const base = C.position.clone().addScaledVector(fw, dd);
   const place = (o, a) => { o.position.copy(base).addScaledVector(rt, -Math.cos(a) * hw * 0.82).addScaledVector(up, (Math.sin(a) * 0.42 + 0.3) * hh2);
-    o.quaternion.copy(cam.quaternion); o.scale.setScalar(1 / cam.zoom); };
+    o.quaternion.copy(C.quaternion); o.scale.setScalar(hw / (VIEW / 2)); };
   place(DAY.sunG, th); place(DAY.moonG, th + Math.PI);
   const fade = e2 => Math.max(0.001, Math.min(1, (e2 + 0.12) / 0.25));       // у горизонта светило тает
   DAY.sunG.scale.multiplyScalar(fade(el)); DAY.moonG.scale.multiplyScalar(fade(-el)); };
@@ -4224,7 +4308,7 @@ function tlTop() {
     const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding;
     const hh = VIEW * cv.height / cv.width;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(VIEW, hh), new THREE.MeshBasicMaterial({map: tex, transparent: true, depthTest: false, depthWrite: false}));
-    m.renderOrder = 999; m.position.set(0, VIEW / 2 * H / W - hh / 2, -3); cam.add(m); scene.add(cam);
+    m.renderOrder = 999; m.position.set(0, VIEW / 2 * H / W - hh / 2, -3); m.layers.set(1); cam.add(m); scene.add(cam);
     TL.top = {cv, g: cv.getContext('2d'), tex, mesh: m, y0: m.position.y};
   }
   const {cv, g, tex} = TL.top, s = cv.width / 1280, pad = 22 * s, fs = 30 * s, y = pad;
@@ -4468,7 +4552,7 @@ async function tlCredits(sec) {
   const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding;
   const w = VIEW * 0.86, h = w * cv.height / cv.width;
   const mat = new THREE.MeshBasicMaterial({map: tex, transparent: true, opacity: 0, depthTest: false, depthWrite: false});
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.renderOrder = 998; m.position.set(0, -VIEW * 0.02, -3); cam.add(m); scene.add(cam); TL.cred = {mesh: m, y0: m.position.y};
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.renderOrder = 998; m.position.set(0, -VIEW * 0.02, -3); m.layers.set(1); cam.add(m); scene.add(cam); TL.cred = {mesh: m, y0: m.position.y};
   const paint = q => {                                         // клетки загораются по порядку дней
     g.putImageData(base, 0, 0); const n = Math.round(cells.length * q);
     for (let i = 0; i < cells.length; i++) { const c = cells[i];
@@ -4855,7 +4939,7 @@ async function netTrace(a, b, col) {
 async function guestVisit(kind, line) {
   if (GUEST.busy || !BOARD.grid || !GUEST_MAKE[kind]) return;
   GUEST.busy = true; GUEST.last = T;
-  const g = GUEST_MAKE[kind](), ud = g.userData, review = kind !== 'jlc';
+  const g = GUEST_MAKE[kind](), ud = g.userData, review = kind !== 'jlc'; GUEST.g = g;
   const GS = review ? +(Q.get('guestscale') || 1.3) : 1.6; g.scale.setScalar(GS); ud.top *= GS; scene.add(g);
   const col = kind === 'g' ? 0x4285f4 : 0x7fe0c4;
   let live = true, bubble = null, blinkT = T + 1.2, tilt = 0, cloud = null;
@@ -4901,7 +4985,7 @@ async function guestVisit(kind, line) {
         sh.m.opacity = S.k * (0.22 + 0.06 * Math.sin(T * 20) + 0.35 * fl); sh.w.opacity = S.k * (0.3 + 0.5 * fl);
         if (threat && !S.was) { blip(2.8, 0.08); blip(3.4, 0.06); } S.was = threat;
       }
-      if (bubble) { bubble.position.set(g.position.x, g.position.y + ud.top + 0.6, g.position.z); bubble.quaternion.copy(cam.quaternion); }
+      if (bubble) { bubble.position.set(g.position.x, g.position.y + ud.top + 0.6, g.position.z); bubble.quaternion.copy(VC.quaternion); }
       sceneRAF(step);
     };
     step();
@@ -4971,7 +5055,7 @@ async function guestVisit(kind, line) {
       await tween(1.7, k => { pos.lerpVectors(b0, to, k); tilt = -s * 0.35 * Math.min(1, k * 3); }, ease.in);
     }
   } catch (err) { if (err) console.error(err); }
-  finally { live = false; GUEST.here = null; if (bubble) scene.remove(bubble); scene.remove(g);
+  finally { live = false; GUEST.here = null; GUEST.g = null; if (bubble) scene.remove(bubble); scene.remove(g);
     if (S) { SHIELDS.splice(SHIELDS.indexOf(S), 1); sh.dispose(); } GUEST.busy = false; }
 }
 // повод в ленте: упомянули завод, GPT или Gemini (запрос «Gemini …» и так зовёт G через Мозга)
@@ -5146,7 +5230,7 @@ async function starSnake(a, b, n = 16) {
       const dir = V3().subVectors(pb, pa).normalize(), side = V3().crossVectors(dir, UP).normalize();
       const wv = Math.sin(k * Math.PI * 4 - i * 0.5) * 2.2 * Math.sin(k * Math.PI);   // волна, у концов затухает
       p.addScaledVector(side, wv).y += Math.cos(k * Math.PI * 4 - i * 0.5) * 0.8 * Math.sin(k * Math.PI);
-      st.position.copy(p); st.rotation.z = k * 8 + i; st.lookAt(cam.position);
+      st.position.copy(p); st.rotation.z = k * 8 + i; st.lookAt(VC.position);
       st.scale.setScalar(Math.min(1, k * 8, (1 - k) * 6 + 0.3)); }, ease.lin)
       .then(() => { scene.remove(st); b.st.sqV -= 1.2; puff(pb.clone(), 2, 0.25, COLS[i % COLS.length]); }));
     await wait(0.07);
@@ -5162,13 +5246,13 @@ async function bigStar(a, b) {
   const g = makeStarG(2.4, col); g.add(halo); halo.scale.setScalar(5); halo.position.z = -0.3;
   const p0 = a.holdPos().add(V3(0, 2.5, 0)); g.position.copy(p0); g.scale.setScalar(0.01); scene.add(g);
   a.st.armsUpT = 1; a.st.lookT.y = 1;
-  await tween(0.6, k => { g.scale.setScalar(Math.max(0.01, ease.back(k))); g.rotation.z = k * 2; g.lookAt(cam.position); }, ease.lin);   // набухает
+  await tween(0.6, k => { g.scale.setScalar(Math.max(0.01, ease.back(k))); g.rotation.z = k * 2; g.lookAt(VC.position); }, ease.lin);   // набухает
   await tween(0.35, k => { g.scale.setScalar(1 + 0.15 * Math.sin(k * Math.PI * 3)); halo.material.opacity = 0.35 + 0.3 * Math.sin(k * Math.PI); }, ease.lin);
   a.st.sqV += 6; a.st.armsUpT = 0; a.st.lookT.y = 0;
   const from = g.position.clone(), dist = from.distanceTo(b.holdPos()); let last = 0;
   await tween(0.6 + dist / 50, k => { const to = b.holdPos().add(V3(0, 0.6, 0));
     g.position.lerpVectors(from, to, k); g.position.y += 4 * k * (1 - k) * dist * 0.18;
-    g.lookAt(cam.position); g.rotateZ(T * 9);
+    g.lookAt(VC.position); g.rotateZ(T * 9);
     if (k - last > 0.05) { last = k; puff(g.position.clone(), 2, 0.3, col); } }, ease.in);
   scene.remove(g);
   const hit = b.holdPos().add(V3(0, 0.8, 0));
@@ -5748,7 +5832,7 @@ function spawnNote(c) {
   const p = c.holdPos(), side = Math.random() < 0.5 ? -1 : 1; g.position.set(p.x + side * 2, p.y + 1, p.z);
   g.scale.setScalar(0.01); scene.add(g);
   tween(2.2, k => { g.position.set(p.x + side * (2 + k * 3) + Math.sin(k * 9) * 0.6, p.y + 1 + k * 6, p.z);
-    g.scale.setScalar(Math.max(0.01, Math.min(1, k * 5)) * 0.9); g.quaternion.copy(cam.quaternion);
+    g.scale.setScalar(Math.max(0.01, Math.min(1, k * 5)) * 0.9); g.quaternion.copy(VC.quaternion);
     g.rotateZ(Math.sin(k * 7) * 0.3); m.opacity = 1 - Math.max(0, k - 0.6) / 0.4; }, ease.lin).then(() => scene.remove(g));
 }
 // чем занят Клод на облачке: пританцовывает, щурится, оглядывается, напевает (нотки), иногда засыпает
