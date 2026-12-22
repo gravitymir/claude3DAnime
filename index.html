@@ -2908,7 +2908,10 @@ function povTarget() {
   const c = chars[POV.who]; if (!c || !c.root.visible || c.root.scale.x < 0.05) return null;
   return {o: c.bodyG, h: c.bodyH + (c.legH || 0), d: Math.max(c.hd || 2.2, 2.2), y0: 0, eyeH: c.bodyH * 0.62, c, sky: !!c.sky, self: c.root};
 }
-function povApply() {
+function povApply() {                                // сбой камеры не должен ронять рендер — тогда кадр обзорной
+  try { povApplyI(); } catch (e) { VC = cam; POV.on = false; if (!POV.err) { POV.err = 1; console.error(e); try { fetch('/log', {method: 'POST', body: 'pov ' + e.stack}); } catch (e2) {} } }
+}
+function povApplyI() {
   const dt = Math.min(0.1, Math.max(0, T - POV.lt)); POV.lt = T;
   let tg = null; try { tg = POV.who && povTarget(); } catch (e) {}          // до старта (гости, плата) — ещё обзор
   if (!tg) { VC = cam; POV.on = false; return; }
@@ -6003,6 +6006,10 @@ if (TL_URL && !Q.get('render')) {
   });
 }
 
+// в покадровом рендере ошибки страницы — в лог сервера (иначе ролик молча обрывается)
+if (Q.get('render')) { const L = m => { try { fetch('/log', {method: 'POST', body: m}); } catch (e) {} };
+  addEventListener('error', e => L('error ' + (e.error && e.error.stack || e.message)));
+  addEventListener('unhandledrejection', e => L('rejection ' + (e.reason && e.reason.stack || e.reason))); }
 // render(script, {name, fps}) — покадровый рендер: кадры уходят на сервер (clawd serve), ffmpeg собирает recordings/<name>.mp4
 async function render(script, opt = {}) {
   const name = String(opt.name || 'clawd').replace(/[^\w.-]/g, '_'), fps = opt.fps || 60;
