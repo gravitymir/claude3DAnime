@@ -6021,7 +6021,13 @@ async function render(script, opt = {}) {
   const flush = async () => {
     if (!batch.length) return;
     const parts = []; for (const a of batch) { const h = new Uint8Array(4); new DataView(h.buffer).setUint32(0, a.length); parts.push(h, a); }
-    const r = await fetch(`/frames?name=${name}&i=${i - batch.length}`, {method: 'POST', body: new Blob(parts)});
+    let r;                                                       // отправка зависла или сорвалась — повторяем: пачка пишется в те же файлы
+    for (let k = 0; ; k++) {
+      const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 60000);
+      try { r = await fetch(`/frames?name=${name}&i=${i - batch.length}`, {method: 'POST', body: new Blob(parts), signal: ac.signal}); break; }
+      catch (e) { if (k >= 5) throw e; fetch('/log', {method: 'POST', body: `frames ${i}: ${e}, retry ${k + 1}`}).catch(() => {}); await new Promise(f => setTimeout(f, 2000)); }
+      finally { clearTimeout(tm); }
+    }
     if (!r.ok) throw new Error('frame upload failed: ' + r.status);
     batch = []; log('render ' + name + ': ' + i + ' frames');
   };
