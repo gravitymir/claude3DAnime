@@ -14,10 +14,35 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+static ENCODING: AtomicBool = AtomicBool::new(false);
+static ENCODE_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Папка проекта: рядом с Cargo.toml (там index.html, timeline/, recordings/).
 pub fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    ROOT.get().cloned().unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// Работать с другой папкой: распакованным пакетом (clawd render-pack).
+pub fn set_root(dir: PathBuf) {
+    let _ = ROOT.set(dir);
+}
+
+/// Сколько страница молчит. Пока ffmpeg собирает ролик — ноль: ей и нечего присылать.
+pub fn idle() -> Duration {
+    if ENCODING.load(Ordering::Relaxed) {
+        return Duration::ZERO;
+    }
+    LAST_REQUEST.lock().unwrap().map_or(Duration::ZERO, |t| t.elapsed())
+}
+
+pub fn encode_error() -> Option<String> {
+    ENCODE_ERROR.lock().unwrap().clone()
 }
 
 pub fn out_dir() -> PathBuf {
@@ -63,9 +88,9 @@ fn run(l: TcpListener) {
     }
 }
 
-/// ffmpeg не в PATH — берём из C:\Users\gravi\ffmpeg\bin, если есть
+/// ffmpeg не в PATH — берём из папки ffmpeg\bin пользователя, если есть
 fn ffmpeg_path() {
-    let dir = Path::new(r"C:\Users\gravi\ffmpeg\bin");
+    let dir = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("ffmpeg").join("bin");
     let found = Command::new("ffmpeg").arg("-version").output().is_ok();
     if !found && dir.is_dir() {
         let p = std::env::var_os("PATH").unwrap_or_default();
@@ -179,6 +204,7 @@ fn mime(p: &Path) -> &'static str {
 
 fn handle(mut s: TcpStream) -> std::io::Result<()> {
     let Some(req) = read_req(&mut s)? else { return Ok(()) };
+    *LAST_REQUEST.lock().unwrap() = Some(Instant::now());
     let code;
     match req.method.as_str() {
         "GET" | "HEAD" => {
@@ -266,13 +292,16 @@ fn post(req: &Req) -> (u16, String) {
         "/encode" => {
             let fps = Some(q("fps")).filter(|f| !f.is_empty()).unwrap_or("60".into());
             let p = out.join(format!("{name}.mp4"));
+            ENCODING.store(true, Ordering::Relaxed);
             let r = Command::new("ffmpeg")
                 .args(["-y", "-loglevel", "error", "-framerate", &fps, "-i"])
                 .arg(frames.join("%05d.jpg"))
                 .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart"])
                 .arg(&p)
                 .output();
-            match r {
+            *LAST_REQUEST.lock().unwrap() = Some(Instant::now());
+            ENCODING.store(false, Ordering::Relaxed);
+            let res = match r {
                 Ok(o) if o.status.success() => {
                     let _ = fs::remove_dir_all(&frames);
                     (200, p.display().to_string())
@@ -283,7 +312,11 @@ fn post(req: &Req) -> (u16, String) {
                     (200, format!("ffmpeg failed: {tail}"))
                 }
                 Err(e) => (200, format!("ffmpeg failed: {e}")),
+            };
+            if res.1.starts_with("ffmpeg failed") {
+                *ENCODE_ERROR.lock().unwrap() = Some(res.1.clone());
             }
+            res
         }
         _ => (404, "not found".into()),
     }

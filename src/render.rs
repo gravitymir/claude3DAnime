@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Страница шлёт кадры каждые секунды; столько молчания значит, что рендер оборвался.
+const STALL: Duration = Duration::from_secs(600);
+
 const CHROMES: [&str; 2] = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -141,16 +144,25 @@ pub fn main(args: &[String]) -> i32 {
     };
     let frames = super::serve::out_dir().join(format!("_{name}"));
     let mut code = 1;
+    let mut why = "timeout".to_string();
     while t0.elapsed().as_secs_f64() < timeout {
         if out.exists() && !frames.is_dir() {
             println!("{} {:.1} s", out.display(), t0.elapsed().as_secs_f64());
             code = 0;
             break;
         }
+        if let Some(e) = super::serve::encode_error() {
+            why = e;
+            break;
+        }
+        if super::serve::idle() > STALL {
+            why = format!("страница молчит {} мин, рендер остановлен", STALL.as_secs() / 60);
+            break;
+        }
         std::thread::sleep(Duration::from_secs(1));
     }
     if code != 0 {
-        println!("timeout");
+        println!("{why}");
     }
     let _ = child.kill();
     let _ = child.wait();
