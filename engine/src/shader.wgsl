@@ -71,7 +71,7 @@ fn tone(x: vec3f) -> vec3f {
   let t = textureSample(tex, smp, f.uv);
   let fw = fwidth(f.wpos.xz);
   var c = f.col * t;
-  if (t.a < 0.5) { discard; }
+  if (t.a < select(0.5, 0.02, f.mat.w < -0.5)) { discard; }
   let v = normalize(u.cam.xyz - f.wpos);
   var n = normalize(f.nrm);
   if (dot(n, v) < 0.0 && !front) { n = -n; }

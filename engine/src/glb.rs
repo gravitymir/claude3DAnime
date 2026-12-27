@@ -4,6 +4,7 @@ use serde_json::Value;
 
 #[derive(Clone, Debug)]
 pub struct Material {
+    pub name: String,
     pub color: [f32; 4],
     pub metal: f32,
     pub rough: f32,
@@ -130,7 +131,7 @@ pub fn load(path: &std::path::Path) -> Res<Glb> {
         let mut color = floats(&p["baseColorFactor"], [1.0; 4]);
         if glass > 0.0 { color[3] *= 1.0 - 0.65 * glass; }
         Material {
-            color, metal: f(&p["metallicFactor"], 1.0), rough: f(&p["roughnessFactor"], 1.0),
+            name: m["name"].as_str().unwrap_or("").into(), color, metal: f(&p["metallicFactor"], 1.0), rough: f(&p["roughnessFactor"], 1.0),
             emissive: floats(&m["emissiveFactor"], [0.0; 3]).map(|e| e * k),
             image: us(&p["baseColorTexture"]["index"]).and_then(|t| us(&j["textures"][t]["source"])),
             blend: m["alphaMode"] == "BLEND" || glass > 0.0,

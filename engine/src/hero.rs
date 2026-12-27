@@ -199,7 +199,7 @@ pub mod tests {
     }
     /// Плата 100×100, посередине — низкая деталь (1) и высокая стена (12)
     pub fn world() -> World {
-        let mat = Material { color: [1.0; 4], metal: 0.0, rough: 1.0, emissive: [0.0; 3], image: None, blend: false };
+        let mat = Material { name: String::new(), color: [1.0; 4], metal: 0.0, rough: 1.0, emissive: [0.0; 3], image: None, blend: false };
         World::new(Glb { materials: vec![mat], images: vec![], parts: vec![
             block("board", Vec3::new(-50.0, -3.0, -50.0), Vec3::new(50.0, 0.0, 50.0)),
             block("low", Vec3::new(-40.0, 0.0, 10.0), Vec3::new(-10.0, 3.0, 20.0)),

@@ -8,6 +8,8 @@ pub enum Kind { Clawd, Octo, Brain }
 
 impl Kind {
     pub fn name(self) -> &'static str { match self { Kind::Clawd => "Клод", Kind::Octo => "Осьминожек", Kind::Brain => "Мозг" } }
+    /// Выше макушки: здесь висят реплики
+    pub fn head(self) -> f32 { match self { Kind::Clawd => 7.2, Kind::Octo => 9.0, Kind::Brain => 7.6 } }
     /// Высота глаз над ступнями и насколько лицо впереди середины
     pub fn eyes(self) -> (f32, f32) { match self { Kind::Clawd => (3.6, 2.2), Kind::Octo => (5.4, 2.1), Kind::Brain => (3.6, 2.8) } }
 }

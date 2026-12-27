@@ -1,5 +1,5 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod camera; mod cast; mod fx; mod glb; mod gpu; mod hero; mod models; mod pace; mod world;
+mod camera; mod cast; mod fx; mod glb; mod gpu; mod hero; mod models; mod pace; mod text; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
@@ -149,6 +149,18 @@ fn default_board(root: &Path) -> PathBuf {
     last().unwrap_or(root.join("board/board-galv.glb"))
 }
 
+/// Плата с маркировкой микросхем. Чего нет рядом с файлом — без того и обходимся.
+fn load(board: &Path) -> Result<glb::Glb, String> {
+    let mut g = glb::load(board)?;
+    let path = board.to_string_lossy();
+    if path.contains("boards-kicad") {
+        if let Ok(twin) = glb::load(Path::new(&path.replace("boards-kicad", "boards"))) { text::borrow_marks(&mut g, twin); }
+    }
+    let vals = std::fs::read(board.with_extension("parts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    text::print_names(&mut g, &vals);
+    Ok(g)
+}
+
 /// «w2 shift+w1 space d0.5»: какие клавиши держать и сколько секунд (без числа — нажать и подождать 0,1 с)
 fn play(sim: &mut Sim, script: &str) -> Result<(), String> {
     for tok in script.split_whitespace() {
@@ -189,7 +201,7 @@ fn run() -> Result<(), String> {
     }
     let board = board.unwrap_or_else(|| default_board(&root));
     let t = Instant::now();
-    let world = World::new(glb::load(&board)?, board.to_string_lossy().contains("boards-kicad"))?;
+    let world = World::new(load(&board)?, board.to_string_lossy().contains("boards-kicad"))?;
     println!("{}: {:.0}×{:.0}, загрузка {:.1} с", board.display(), world.max.x - world.min.x, world.max.z - world.min.z, t.elapsed().as_secs_f32());
     let cast = Cast::new(&world);
     let mut cam = Camera::new(Mode::Behind, &cast.me().hero);

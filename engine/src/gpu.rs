@@ -314,7 +314,7 @@ fn draw(p: &mut wgpu::RenderPass, vb: &wgpu::Buffer, ib: &wgpu::Buffer, n: u32) 
 /// Текстура со всеми уменьшенными копиями, чтобы шелкография вдали не рябила.
 fn upload(device: &wgpu::Device, queue: &wgpu::Queue, im: &image::RgbaImage) -> wgpu::TextureView {
     let max = device.limits().max_texture_dimension_2d;
-    let mut cur = im.clone();
+    let mut cur = even(im);
     while cur.width() > max || cur.height() > max { cur = half(&cur); }
     let (w, h) = cur.dimensions();
     let levels = w.max(h).ilog2() + 1;
@@ -349,4 +349,24 @@ fn half(im: &image::RgbaImage) -> image::RgbaImage {
         out.push((a / 4) as u8);
     }}
     image::RgbaImage::from_raw(nw, nh, out).unwrap()
+}
+
+/// Стороны — степени двойки: у остальных Vulkan на Intel UHD 630 путает уменьшенные копии, и вдали картинка съезжает.
+fn even(im: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = (im.width().next_power_of_two(), im.height().next_power_of_two());
+    if (w, h) == im.dimensions() { im.clone() } else { image::imageops::resize(im, w, h, image::imageops::FilterType::Triangle) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn textures_become_powers_of_two_and_keep_the_picture() {
+        let im = image::RgbaImage::from_fn(167, 195, |x, _| image::Rgba([255, 255, 255, if x > 120 && x < 150 { 255 } else { 0 }]));
+        let mut e = super::even(&im); assert_eq!(e.dimensions(), (256, 256));
+        for _ in 0..3 {
+            let w = e.width(); let l = (0..w).find(|&x| e.get_pixel(x, 9).0[3] > 127).unwrap() as f32 / w as f32;
+            assert!((l - 121.0 / 167.0).abs() < 0.03, "{l}"); e = super::half(&e);
+        }
+        assert_eq!(super::even(&e), e);
+    }
 }

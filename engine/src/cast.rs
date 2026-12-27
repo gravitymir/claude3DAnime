@@ -1,5 +1,5 @@
 //! Все герои сразу: Клод на плате, осьминожек на облаке, Мозг в кресле. Одним управляет игрок, остальные живут сами.
-use crate::{fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, world::{Mesh, World, TABLE}};
+use crate::{fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World, TABLE}};
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -22,22 +22,38 @@ pub struct Actor {
     job: Option<Tool>,           // решил поработать, пока им не управляют
     shy: (f32, Vec3),            // отшатывается от дыма или пены: сколько ещё и куда
     shock: f32,                  // машет руками
+    word: (&'static str, f32),   // реплика и сколько она уже висит
 }
+
+const TALK: f32 = 1.3;           // столько висит реплика
+const QUIET: f32 = 3.0;          // и столько потом молчит
 
 pub struct Cast { pub all: Vec<Actor>, pub active: usize, pub fx: Fx, pub work: Option<Work>, prank: f32, probe: (Vec3, f32), t: f32, high: f32, rng: u32 }
 
+/// Табличка в точке `p` лицом к камере
+fn facing(p: Vec3, cam: Vec3) -> Mat4 {
+    let z = (cam - p).normalize_or(Vec3::Z); let x = Vec3::Y.cross(z).normalize_or(Vec3::X);
+    Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), p.extend(1.0))
+}
 fn turn(from: f32, to: f32, k: f32) -> f32 { from + ((to - from + PI).rem_euclid(TAU) - PI) * k.clamp(0.0, 1.0) }
+
+impl Actor {
+    /// Сказать; `now` — важное, перебивает. Осьминожек, как и в мультике, молчит.
+    fn say(&mut self, word: &'static str, now: bool) {
+        if self.hero.kind != Kind::Octo && (now || self.word.1 > TALK + QUIET) { self.word = (word, 0.0); }
+    }
+}
 
 impl Cast {
     pub fn new(w: &World) -> Cast {
         let start = Hero::spot(w);
-        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0 };
+        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0) };
         let high = w.top() + 8.0;
         let fly = |kind, orbit: f32, spin, wide| {
             let mut m = Mount { pos: Vec3::ZERO, yaw: 0.0, vel: Vec3::ZERO, orbit, spin, wide, stick: Vec2::ZERO, phase: orbit * 2.0 };
             m.pos = m.wish(w, high);
             let c = w.center(); m.yaw = (c.x - m.pos.x).atan2(c.z - m.pos.z);
-            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0 }
+            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0) }
         };
         Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3 }
     }
@@ -86,6 +102,8 @@ impl Cast {
             });
             a.shy.0 -= dt; a.shock -= dt;
             let dodge = dodge.or((!mine && a.shy.0 > 0.0).then_some(a.shy.1));
+            a.word.1 += dt;
+            if dodge.is_some() && a.shy.0 <= 0.0 { a.say("WOA!", false); }
             a.hero.squint = arc; a.hero.scared = dodge.is_some() || a.shock > 0.0;
             a.idle = if mine { 0.0 } else { a.idle + dt };
             if let Some(m) = &mut a.mount {
@@ -174,20 +192,25 @@ impl Cast {
         if let Some(mut k) = self.work {
             match k.tool {
                 Tool::Ext => k.aim = self.fx.fire(k.at).filter(|f| { let d = (*f - k.at).with_y(0.0); d.length() < 22.0 && d.normalize_or(k.dir).dot(k.dir) > 0.3 })
-                    .or_else(|| self.nearest(k.who).filter(|p| { let d = *p - k.at; d.length() < 75.0 && d.with_y(0.0).normalize_or(k.dir).dot(k.dir) > 0.85 })),
+                    .or_else(|| self.nearest_where(k.who, |p| { let d = p - k.at; d.length() < 75.0 && d.with_y(0.0).normalize_or(k.dir).dot(k.dir) > 0.85 })),
                 Tool::Meter => self.measure(k),
                 _ => {}
             }
             self.work = Some(k);
             if k.tool == Tool::Jack { self.quake(k); }
         }
-        let had = self.fx.fire(Vec3::ZERO).is_some();
+        let had = self.fx.burning();
         let body = self.bodies();
         self.fx.step(w, self.work, &body, dt);
-        if had && self.fx.fire(Vec3::ZERO).is_none() && self.work.is_some_and(|k| k.tool == Tool::Ext) && self.rand() < 0.5 { self.prank = self.t + 2.0; }
-        for (i, d) in std::mem::take(&mut self.fx.hits) {
+        let now = self.fx.burning();
+        if now > had { for a in &mut self.all { if a.hero.kind == Kind::Clawd { a.say("!!", true); } } }
+        if let (true, Some(k)) = (now < had, self.work.filter(|k| k.tool == Tool::Ext)) {
+            self.all[k.who].say("OK!", true);
+            if now == 0 && self.rand() < 0.5 { self.prank = self.t + 2.0; }
+        }
+        for (i, d, fume) in std::mem::take(&mut self.fx.hits) {
             let mine = i == self.active; let a = &mut self.all[i];
-            a.shock = 0.9;
+            a.shock = 0.9; a.say(if fume { "KHE!" } else { "WOA!" }, false);
             if mine || a.shy.0 > 0.0 { continue; }
             let d = d.with_y(0.0).normalize_or(Vec3::X);
             a.shy = (0.9, d);
@@ -198,9 +221,10 @@ impl Cast {
     /// Середины героев
     fn bodies(&self) -> Vec<Vec3> { self.all.iter().map(|a| a.hero.pos + Vec3::Y * (3.2 + a.hero.lift())).collect() }
     /// Где окажется ближайший к `i` герой, когда до него долетит пена
-    fn nearest(&self, i: usize) -> Option<Vec3> {
+    fn nearest(&self, i: usize) -> Option<Vec3> { self.nearest_where(i, |_| true) }
+    fn nearest_where(&self, i: usize, ok: impl Fn(Vec3) -> bool) -> Option<Vec3> {
         let me = self.all[i].hero.pos;
-        self.all.iter().enumerate().filter(|(k, _)| *k != i).min_by(|a, b| a.1.hero.pos.distance(me).total_cmp(&b.1.hero.pos.distance(me))).map(|(_, a)| {
+        self.all.iter().enumerate().filter(|(k, a)| *k != i && ok(a.hero.pos)).min_by(|a, b| a.1.hero.pos.distance(me).total_cmp(&b.1.hero.pos.distance(me))).map(|(_, a)| {
             let v = if a.seat == Seat::Riding { a.mount.as_ref().map_or(Vec3::ZERO, |m| m.vel) } else { Vec3::ZERO };
             a.hero.pos + Vec3::Y * 3.2 + v * foam_time(a.hero.pos.distance(me))
         })
@@ -213,7 +237,7 @@ impl Cast {
         self.all[k.who].hero.read = if self.t - self.probe.1 < 0.35 { "----" } else { R[n.rem_euclid(8) as usize] };
         if self.t - self.probe.1 > 1.8 && self.rand() < 0.3 / 120.0 {
             let a = &mut self.all[k.who];
-            a.hero.bump(24.0); a.shock = 1.3; self.probe.1 = self.t;
+            a.hero.bump(24.0); a.shock = 1.3; a.say("!!", true); self.probe.1 = self.t;
             self.fx.zap(k.at, a.hero.pos + Vec3::Y * 5.0);
         }
     }
@@ -223,7 +247,7 @@ impl Cast {
             let r = self.rand();
             let a = &mut self.all[i];
             if i == k.who || !matches!(a.seat, Seat::Foot | Seat::Calling) || !a.hero.grounded() || (a.hero.pos.y - k.at.y).abs() > 14.0 || a.hero.pos.distance(k.at) > 70.0 { continue; }
-            if r < 5.0 / 120.0 { a.hero.bump(8.0 + r * 200.0); a.shock = 0.7; }
+            if r < 5.0 / 120.0 { a.hero.bump(8.0 + r * 200.0); a.shock = 0.7; a.say("WOA!", false); }
         }
     }
     /// Насколько сейчас трясёт камеру: только если герой сам на плате
@@ -258,10 +282,19 @@ impl Cast {
         if let Some(k) = self.work.filter(|k| k.tool == Tool::Meter) {
             let h = &self.all[k.who].hero;
             let (p, s) = if hide == Some(k.who) { (k.at + Vec3::Y * 4.2, 0.55) } else { (h.pos + Vec3::Y * 9.6, 1.1) };
-            let z = (cam - p).normalize_or(Vec3::Z); let x = Vec3::Y.cross(z).normalize_or(Vec3::X);
-            let m = Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), p.extend(1.0));
+            let m = facing(p, cam);
             l.solid.cube(m * Mat4::from_scale(Vec3::new(6.4, 3.1, 0.2) * s), models::hex(0x16301c), [0.2, 0.45, 0.0, 0.0]);
             models::digits(&mut l.solid, m * Mat4::from_translation(Vec3::Z * 0.2 * s), h.read, s, 0x8dff9a);
+        }
+        for (i, a) in self.all.iter().enumerate() {
+            let (word, t) = a.word;
+            if t >= TALK || hide == Some(i) { continue; }
+            // выскакивает с перелётом, в конце сжимается
+            let k = (t / 0.18).min(1.0) - 1.0; let pop = (1.0 + 2.7 * k * k * k + 1.7 * k * k) * ((TALK - t) / 0.15).min(1.0);
+            let panel = if self.work.is_some_and(|w| w.who == i && w.tool == Tool::Meter) { 4.2 } else { 0.0 };
+            let p = a.hero.pos + Vec3::Y * (a.hero.kind.head() + a.hero.lift() + panel);
+            let s = 1.3 * (p.distance(cam) / 45.0).clamp(1.0, 5.0);                     // издалека крупнее, чтобы читалось
+            text::bubble(&mut l.solid, facing(p, cam) * Mat4::from_scale(Vec3::splat((s * pop).max(0.01))), word);
         }
         l
     }
@@ -362,6 +395,28 @@ mod tests {
             c.step(&w, Intent { tool: Some(Tool::Ext), ..Default::default() }, 1.0 / 120.0); hit |= c.all[1..].iter().any(|a| a.hero.scared);
         }
         assert!(hit);
+    }
+    #[test]
+    fn foam_goes_to_the_one_in_front() {
+        let w = world(); let mut c = Cast::new(&w);
+        c.all[0].hero.pos = Vec3::new(0.0, 0.0, -40.0); c.all[0].hero.face = 0.0;
+        c.all[1].mount.as_mut().unwrap().pos = Vec3::new(0.0, 20.0, -65.0);      // ближе, но за спиной
+        c.all[2].mount.as_mut().unwrap().pos = Vec3::new(0.0, 20.0, 0.0);
+        go(&mut c, &w, 0.4, Intent { tool: Some(Tool::Ext), ..Default::default() });
+        assert!(c.work.unwrap().aim.is_some_and(|a| a.z > -20.0));
+        go(&mut c, &w, 1.2, Intent { tool: Some(Tool::Ext), ..Default::default() });
+        assert!(c.all[2].word.0 == "WOA!" && c.all[1].word.0.is_empty());
+    }
+    #[test]
+    fn words_come_from_what_happens() {
+        let w = world(); let mut c = Cast::new(&w); c.next(); c.next();
+        c.fx.ignite(Vec3::new(-20.0, 0.0, -30.0));
+        let (mut words, mut octo) = (vec![], false);
+        for _ in 0..1800 { c.step(&w, Intent::default(), 1.0 / 120.0); octo |= c.all[1].word.1 < TALK; if c.all[0].word.1 == 0.0 { words.push(c.all[0].word.0); } }
+        assert!(words.contains(&"OK!") && !octo, "{words:?}");
+        // в облачке что-то есть, и потом оно пропадает
+        let n = |c: &Cast| c.live(None, Vec3::new(0.0, 40.0, 90.0)).solid.i.len();
+        c.fx = Fx::new(); c.all[0].word = ("WOA!", 0.5); let a = n(&c); c.all[0].word.1 = 9.0; assert!(a > n(&c) + 1000);
     }
     #[test]
     fn idle_clawd_puts_the_fire_out() {

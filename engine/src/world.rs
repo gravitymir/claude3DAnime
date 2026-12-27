@@ -1,5 +1,5 @@
 //! Мир: плата из .glb, стол под ней и карта высот, по которой ходят.
-use crate::glb;
+use crate::{glb, text::MARK};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ pub struct Vertex {
     pub nrm: [f32; 3],
     pub uv: [f32; 2],
     pub col: [f32; 4],
-    /// металл, шероховатость, свечение, 1 — сетка стола
+    /// металл, шероховатость, свечение, 1 — сетка стола, −1 — надпись с мягкими краями
     pub mat: [f32; 4],
 }
 
@@ -82,9 +82,29 @@ impl World {
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
         let mut low = 0.0f32;
         let mut tris: Vec<[Vec3; 3]> = vec![];
+        // крышка каждой детали: по её цвету решаем, светлая надпись или тёмная
+        let mut lid: BTreeMap<&str, (f32, [f32; 4])> = BTreeMap::new();
+        for p in &g.parts {
+            let Some(m) = g.materials.get(p.material).filter(|m| !m.name.ends_with(MARK)) else { continue };
+            let y = p.pos.iter().map(|v| v.y).fold(f32::MIN, f32::max);
+            let e = lid.entry(&p.node).or_insert((f32::MIN, m.color)); if y > e.0 { *e = (y, m.color); }
+        }
         for p in &g.parts {
             if matches!(p.node.as_str(), "Clawd" | "Octo") { continue; }      // фигурки из файла: герои у нас живые
             let m = g.materials.get(p.material).ok_or("нет материала")?;
+            if m.name.ends_with(MARK) {
+                // на светлом металле — гравировка чуть темнее, на чёрном пластике — светлая краска
+                let c = lid.get(p.node.as_str()).map_or([0.0; 4], |l| l.1);
+                let light = c[0].max(c[1]).max(c[2]) > 0.08;
+                let col = if light { [c[0] * 0.3, c[1] * 0.3, c[2] * 0.3, 1.0] } else { [0.62, 0.64, 0.66, 1.0] };
+                let mesh = groups.entry((true, m.image)).or_default();
+                let o = mesh.v.len() as u32;
+                for k in 0..p.pos.len() {
+                    mesh.v.push(Vertex { pos: (p.pos[k] * SCALE + Vec3::Y * 0.05).into(), nrm: p.nrm[k].into(), uv: p.uv[k].into(), col, mat: [0.0, 0.8, 0.0, -1.0] });
+                }
+                mesh.i.extend(p.idx.iter().map(|i| i + o));
+                continue;
+            }
             let mesh = groups.entry((m.blend, m.image)).or_default();
             let o = mesh.v.len() as u32;
             let glow = m.emissive.iter().cloned().fold(0.0, f32::max);

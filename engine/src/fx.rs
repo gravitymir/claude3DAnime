@@ -25,8 +25,8 @@ pub fn foam_time(d: f32) -> f32 { (d / 45.0).max(0.25) }
 pub struct Work { pub tool: Tool, pub at: Vec3, pub dir: Vec3, pub who: usize, pub aim: Option<Vec3> }
 
 pub struct Fx { sparks: Vec<Spark>, smoke: Vec<Smoke>, marks: Vec<Mark>, fires: Vec<Fire>, foam: Vec<Foam>, blobs: Vec<Blob>,
-    /// кого задело дымом или пеной и куда отшатнуться
-    pub hits: Vec<(usize, Vec3)>,
+    /// кого задело, куда отшатнуться и дым ли это (иначе пена)
+    pub hits: Vec<(usize, Vec3, bool)>,
     hot: (Vec3, f32), due: f32, puff: f32, flash: f32, lamp: Vec3, tint: Vec3, t: f32,
     /// откуда ни возьмись ветер: угол и сколько ещё продержится
     wind: (f32, f32), rng: u32 }
@@ -46,6 +46,7 @@ impl Fx {
         let f = self.fires.iter().max_by(|a, b| a.level.total_cmp(&b.level));
         match f { Some(f) if f.level * 0.6 > self.flash => (f.p + Vec3::Y * 2.5, Vec3::new(1.2, 0.5, 0.14) * f.level * (0.5 + 0.12 * (self.t * 23.0).sin())), _ => (self.lamp, self.tint * self.flash) }
     }
+    pub fn burning(&self) -> usize { self.fires.len() }
     /// Ближайший огонь
     pub fn fire(&self, p: Vec3) -> Option<Vec3> { self.fires.iter().map(|f| f.p).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))) }
     pub fn ignite(&mut self, p: Vec3) {
@@ -143,7 +144,7 @@ impl Fx {
         for s in &mut self.smoke {
             s.t += dt; s.p += s.v * dt;
             if s.fume && s.t > 0.6 && s.t < s.life * 0.85 {
-                for (i, h) in heroes.iter().enumerate() { if Some(i) != who && s.p.distance(*h) < 4.5 { self.hits.push((i, s.v)); } }
+                for (i, h) in heroes.iter().enumerate() { if Some(i) != who && s.p.distance(*h) < 4.5 { self.hits.push((i, s.v, true)); } }
             }
         }
         self.smoke.retain(|s| s.t < s.life);
@@ -153,7 +154,7 @@ impl Fx {
         for mut f in foam {
             f.t += dt; f.v.y -= FOAM_G * dt; f.p += f.v * dt;
             if let Some((i, h)) = heroes.iter().enumerate().find(|(i, h)| Some(*i) != who && f.p.distance(**h) < 3.6) {
-                self.hits.push((i, f.v));
+                self.hits.push((i, f.v, false));
                 if self.blobs.iter().filter(|b| b.on == Some(i)).count() < 14 { self.blobs.push(Blob { p: f.p - *h, t: 0.0, on: Some(i) }); }
                 continue;
             }

@@ -63,7 +63,7 @@ impl Camera {
         };
         let eye = if self.mode == Mode::Board { eye } else { eye + self.shake };
         let to = match self.mode { Mode::Behind => self.at, Mode::Eyes => eye + look, Mode::Board => w.center() };
-        View { vp: Mat4::perspective_rh(fov.to_radians(), aspect, 0.3, 1200.0) * Mat4::look_at_rh(eye, to, Vec3::Y), cam: eye, focus: if self.mode == Mode::Board { w.center() } else { h.pos },
+        View { vp: Mat4::perspective_rh(fov.to_radians(), aspect, if self.mode == Mode::Board { 8.0 } else { 0.3 }, 1200.0) * Mat4::look_at_rh(eye, to, Vec3::Y), cam: eye, focus: if self.mode == Mode::Board { w.center() } else { h.pos },
             reach: if self.mode == Mode::Board { (w.max - w.min).length() * 0.5 + 45.0 } else { 70.0 } }
     }
     /// Встать сразу на место, без плавного подъезда (для снимков)
