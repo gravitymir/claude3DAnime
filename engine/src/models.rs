@@ -20,10 +20,14 @@ pub struct Pose {
     pub arms_up: f32,
     /// инструмент в руках и насколько уже поднят (0…1), `spin` — поворот диска
     pub tool: Option<Tool>, pub hold: f32, pub spin: f32,
+    /// где стоит мультиметр и что показывает
+    pub meter: Vec3, pub read: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tool { Weld, Grind }
+pub enum Tool { Weld, Grind, Solder, Jack, Meter, Ext }
+/// На какой высоте Клод стоит на отбойном молотке
+pub const JACK: f32 = 21.0;
 /// Насколько рабочая точка впереди героя
 pub const REACH: f32 = 6.6;
 
@@ -84,7 +88,8 @@ pub fn draw(kind: Kind, o: &mut Mesh, root: Mat4, p: &Pose) {
         for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
             let (u, wave) = (p.arms_up, p.run * (p.phase + i as f32 * PI).sin() * 0.18 + if p.ground { 0.0 } else { 0.5 });
             let h = if p.tool.is_some() { p.hold } else { 0.0 };                     // руки вперёд, к инструменту
-            bx(o, m, [s * (arm + (2.3 - arm) * u - 1.9 * h), (y0 + wave) * (1.0 - u) + (body_h + 0.45) * u, 2.4 * h], d, c, SKIN);
+            let (side, lift) = if p.tool == Some(Tool::Jack) { (0.0, 0.6) } else { (1.9, 0.0) };      // на молотке держится за рукояти по бокам
+            bx(o, m, [s * (arm + (2.3 - arm) * u - side * h), (y0 + wave) * (1.0 - u) + (body_h + 0.45) * u + lift * h, 2.4 * h], d, c, SKIN);
         }
     }
     let open = 1.0 - p.closed;
@@ -166,6 +171,83 @@ pub fn tool(o: &mut Mesh, glass: &mut Mesh, root: Mat4, p: &Pose, face: bool) {
             bx(o, m, [0.0, 4.75 + up, 2.3], [7.0, 0.5, 0.7], 0x2f6fd0, SKIN);              // ободок щитка
             let s = m * at(0.0, 2.7 + up, 3.0) * Mat4::from_scale(Vec3::new(6.8, 3.8, 0.12));
             glass.cube(s, [0.05, 0.075, 0.09], [0.0; 4]);
+        }
+        Tool::Solder => {
+            let v = if face { 0.0 } else { 0.4 };                                     // своими глазами: жало к середине, припой слева
+            let g = g * Mat4::from_rotation_y(v) * at(0.0, 0.0, -0.8);
+            bx(o, g, [0.0, 0.0, 0.0], [0.8, 0.8, 2.4], 0x2f6db0, SKIN);
+            bx(o, g, [0.0, 0.0, 1.25], [0.95, 0.95, 0.3], 0x1d1f24, DARK);
+            bx(o, g, [0.0, 0.0, 2.4], [0.3, 0.3, 2.0], 0xb9bec6, STEEL);
+            bx(o, g, [0.0, 0.0, 3.7], [0.22, 0.22, 0.7], 0xff6a22, [0.0, 0.6, 2.5 * k, 0.0]);        // раскалённое жало
+            let w = m * at(if face { -2.4 } else { 2.2 }, if face { 2.3 } else { 1.2 }, if face { 3.6 } else { 5.0 }) * Mat4::from_rotation_y(if face { 0.62 } else { -0.62 }) * Mat4::from_rotation_x(0.5) * Mat4::from_scale(Vec3::splat(k * size));
+            bx(o, w, [0.0, 0.0, 0.0], [0.9, 0.9, 0.9], 0x8e959e, STEEL);                            // катушка припоя
+            bx(o, w, [0.0, 0.0, 1.7], [0.14, 0.14, 2.6], 0xdfe3e8, STEEL);
+        }
+        Tool::Jack => {
+            // `root` стоит на плате, Клод — наверху; бьёт — ходит вверх-вниз
+            let e = k * k * (3.0 - 2.0 * k);
+            let g = root * at(0.0, (p.spin * 2.0).sin().abs() * 0.5, 0.0) * Mat4::from_scale(Vec3::new(1.2, JACK / 17.6 * e.max(0.01), 1.2)) * at(0.0, 2.6, 0.0);
+            bx(o, g, [0.0, 9.5, 0.0], [5.2, 9.0, 5.2], 0xf2c230, SKIN);
+            for y in [6.4, 12.6] { bx(o, g, [0.0, y, 0.0], [5.35, 0.7, 5.35], 0x1d1f24, DARK); }
+            bx(o, g, [0.0, 14.5, 0.0], [6.2, 1.0, 6.2], 0x2a2d33, DARK);
+            for x in [-3.75, 3.75] {
+                bx(o, g, [x, 16.0, 2.5], [0.7, 3.2, 0.7], 0x2a2d33, DARK);
+                bx(o, g, [x, 17.7, 2.5], [1.3, 1.1, 1.3], 0xd94f3d, SKIN);
+            }
+            bx(o, g, [0.0, 17.7, 2.5], [7.0, 0.7, 0.7], 0x1d1f24, DARK);
+            bx(o, g, [0.0, 4.0, 0.0], [3.0, 2.2, 3.0], 0x8e959e, STEEL);
+            bx(o, g, [0.0, 0.6, 0.0], [1.1, 5.0, 1.1], 0xb9bec6, STEEL);
+            bx(o, g, [0.0, -2.2, 0.0], [0.6, 0.8, 0.6], 0xb9bec6, STEEL);
+        }
+        Tool::Meter => {
+            for (s, c) in [(1.0f32, 0xd8262e), (-1.0, 0x1d1f24)] {
+                let w = if face { 2.3 } else { 1.7 };
+                let q = m * at(s * w, 1.9, 3.6) * Mat4::from_rotation_y(-s * 0.55) * Mat4::from_rotation_x(0.42) * Mat4::from_scale(Vec3::splat(k * size.max(0.75)));
+                bx(o, q, [0.0, 0.0, 0.3], [0.5, 0.5, 2.2], c, SKIN);
+                bx(o, q, [0.0, 0.0, 2.2], [0.14, 0.14, 1.8], 0xdfe3e8, STEEL);
+                // провод провисает от прибора к щупу
+                let (a, b) = (p.meter + Vec3::new(s * 0.6, 0.6, 0.0), q.transform_point3(Vec3::new(0.0, 0.0, -0.8)));
+                for i in 0..18 {
+                    let t = (i as f32 + 0.5) / 18.0;
+                    let v = a.lerp(b, t) - Vec3::Y * (t * PI).sin() * 1.1;
+                    bx(o, Mat4::from_translation(v.with_y(v.y.max(p.meter.y + 0.1))), [0.0; 3], [0.24 * k, 0.24 * k, 0.24 * k], c, SKIN);
+                }
+            }
+            let (_, turn, _) = root.to_scale_rotation_translation();
+            let d = Mat4::from_translation(p.meter) * Mat4::from_quat(turn) * Mat4::from_scale(Vec3::splat(1.35 * k));
+            bx(o, d, [0.0, 1.8, 0.0], [2.8, 3.6, 1.0], 0xf2c230, SKIN);
+            for z in [-1.0f32, 1.0] {                                                               // экран с обеих сторон: видно и из-за спины
+                let f = d * Mat4::from_rotation_y(if z < 0.0 { PI } else { 0.0 });
+                bx(o, f, [0.0, 2.7, 0.5], [2.4, 1.3, 0.12], 0x16301c, DARK);
+                digits(o, f * at(0.0, 2.7, 0.58), p.read, 0.42, 0x8dff9a);
+                bx(o, f, [0.0, 1.1, 0.55], [1.0, 1.0, 0.3], 0x2a2d33, DARK);
+            }
+        }
+        Tool::Ext => {
+            let g = m * at(if face { 0.0 } else { -1.3 }, if face { 1.9 } else { 0.9 }, if face { 3.6 } else { 4.6 }) * Mat4::from_scale(Vec3::splat(k * size));
+            bx(o, g, [0.0, -0.4, 0.0], [1.7, 3.4, 1.7], 0xd8262e, [0.0, 0.3, 0.0, 0.0]);
+            bx(o, g, [0.0, -0.2, 0.0], [1.76, 0.9, 1.76], 0xf2f2f2, SKIN);
+            bx(o, g, [0.0, 1.5, 0.0], [1.1, 0.4, 1.1], 0x1d1f24, DARK);
+            bx(o, g, [0.0, 1.95, 0.3], [0.4, 0.4, 1.5], 0x1d1f24, DARK);
+            bx(o, g, [0.0, 1.6, 1.4], [0.4, 0.4, 2.2], 0x1d1f24, DARK);
+            bx(o, g, [0.0, 1.6, 2.7], [0.8, 0.8, 0.7], 0x1d1f24, DARK);
+        }
+    }
+}
+
+/// Число семисегментными цифрами, середина в начале координат, лицом к +z; `h` — полвысоты цифры
+pub fn digits(o: &mut Mesh, m: Mat4, text: &str, h: f32, c: u32) {
+    let w = |c: char| if c == '.' { 0.5 } else { 1.45 };
+    let mut x = -text.chars().map(w).sum::<f32>() * 0.5;
+    let m = m * Mat4::from_scale(Vec3::splat(h));
+    let lit = [0.0, 0.6, 1.6, 0.0];
+    for ch in text.chars() {
+        let mid = x + w(ch) * 0.5; x += w(ch);
+        if ch == '.' { bx(o, m, [mid, -0.95, 0.0], [0.26, 0.26, 0.1], c, lit); continue; }
+        let on = match ch { '0' => 0x3f, '1' => 0x06, '2' => 0x5b, '3' => 0x4f, '4' => 0x66, '5' => 0x6d, '6' => 0x7d, '7' => 0x07, '8' => 0x7f, '9' => 0x6f, 'L' => 0x38, '-' => 0x40, _ => 0 };
+        for (i, (p, d)) in [([0.0, 1.0], [0.8, 0.2]), ([0.45, 0.5], [0.2, 0.8]), ([0.45, -0.5], [0.2, 0.8]), ([0.0, -1.0], [0.8, 0.2]),
+            ([-0.45, -0.5], [0.2, 0.8]), ([-0.45, 0.5], [0.2, 0.8]), ([0.0, 0.0], [0.8, 0.2])].into_iter().enumerate() {
+            if on >> i & 1 == 1 { bx(o, m, [mid + p[0], p[1], 0.0], [d[0], d[1], 0.1], c, lit); }
         }
     }
 }

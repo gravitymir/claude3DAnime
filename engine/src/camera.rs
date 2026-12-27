@@ -11,12 +11,14 @@ pub struct Camera {
     pub yaw: f32, pub pitch: f32,
     pub dist: f32,
     pub zoom: f32,
+    /// тряска от отбойного молотка
+    pub shake: Vec3,
     at: Vec3, lift: f32,
 }
 
 impl Camera {
     pub fn new(mode: Mode, h: &Hero) -> Camera {
-        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, at: h.pos, lift: 0.0 }
+        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, at: h.pos, lift: 0.0 }
     }
     pub fn turn(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx; 
@@ -39,12 +41,12 @@ impl Camera {
     }
     pub fn view(&mut self, w: &World, a: &Actor, aspect: f32, dt: f32) -> View {
         let h = &a.hero;
-        let dist = self.dist * if a.seat == Seat::Riding { 1.4 } else { 1.0 };         // с облаком герой крупнее
+        let dist = self.dist * if a.seat == Seat::Riding { 1.4 } else { 1.0 + h.lift() * 0.03 };         // с облаком герой крупнее
         let look = Vec3::new(self.yaw.sin() * self.pitch.cos(), -self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
         let (eye, fov) = match self.mode {
             Mode::Eyes => (h.eye_pos() + Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()) * h.kind.eyes().1, 72.0f32),
             Mode::Behind => {
-                self.at = self.at.lerp(h.pos + Vec3::Y * if a.seat == Seat::Riding { 8.0 } else { 4.5 }, (dt * 12.0).min(1.0));
+                self.at = self.at.lerp(h.pos + Vec3::Y * if a.seat == Seat::Riding { 8.0 } else { 4.5 + h.lift() * 0.7 }, (dt * 12.0).min(1.0));
                 // деталь между камерой и героем — поднимаемся над ней
                 let mut need = 0.0f32;
                 for i in 1..=12 {
@@ -59,6 +61,7 @@ impl Camera {
             }
             Mode::Board => (w.center() - look * (w.max - w.min).length() * 1.7 * self.zoom, 32.0),
         };
+        let eye = if self.mode == Mode::Board { eye } else { eye + self.shake };
         let to = match self.mode { Mode::Behind => self.at, Mode::Eyes => eye + look, Mode::Board => w.center() };
         View { vp: Mat4::perspective_rh(fov.to_radians(), aspect, 0.3, 1200.0) * Mat4::look_at_rh(eye, to, Vec3::Y), cam: eye, focus: if self.mode == Mode::Board { w.center() } else { h.pos },
             reach: if self.mode == Mode::Board { (w.max - w.min).length() * 0.5 + 45.0 } else { 70.0 } }

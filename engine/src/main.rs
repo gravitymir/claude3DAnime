@@ -11,6 +11,9 @@ use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::*, event_
 use world::World;
 
 const DT: f32 = 1.0 / 120.0;
+/// Клавиша, имя в --keys, инструмент
+const TOOLS: [(KeyCode, &str, Tool); 6] = [(KeyCode::Digit1, "weld", Tool::Weld), (KeyCode::Digit2, "grind", Tool::Grind), (KeyCode::Digit3, "solder", Tool::Solder),
+    (KeyCode::Digit4, "jack", Tool::Jack), (KeyCode::Digit5, "meter", Tool::Meter), (KeyCode::Digit6, "ext", Tool::Ext)];
 
 struct Sim { world: World, cast: Cast, cam: Camera, keys: HashSet<KeyCode>, jump: bool, acc: f32 }
 
@@ -28,8 +31,9 @@ impl Sim {
             if turn != 0.0 { self.cam.turn(turn * 2.2 * DT, 0.0); }
             let shift = self.on(&[ShiftLeft, ShiftRight]);
             let want = Intent { dir: self.cam.dir(f, r), run: shift, jump: std::mem::take(&mut self.jump), high: shift, crouch: self.on(&[KeyC, ControlLeft]), up: self.on(&[Space]),
-                tool: if self.on(&[Digit1]) { Some(Tool::Weld) } else if self.on(&[Digit2]) { Some(Tool::Grind) } else { None } };
+                tool: TOOLS.iter().find(|t| self.on(&[t.0])).map(|t| t.2) };
             self.cast.step(&self.world, want, DT);
+            self.cam.shake = self.cast.shake();
         }
     }
     fn switch(&mut self) { self.cast.next(); self.cam.follow(&self.cast.me().hero); }
@@ -75,7 +79,7 @@ impl App {
         self.fps.0 += 1;
         if self.fps.1.elapsed().as_secs_f32() > 1.0 {
             let v = self.fps.0 as f32 / self.fps.1.elapsed().as_secs_f32();
-            s.window.set_title(&format!("{} · {v:.0} к/с · чёткость {:.0}% · Tab герой, F слезть/сесть, 1 сварка, 2 болгарка, V камера", self.sim.cast.me().hero.kind.name(), s.pace.scale * 100.0));
+            s.window.set_title(&format!("{} · {v:.0} к/с · чёткость {:.0}% · Tab герой, F слезть/сесть, 1–6 инструменты, V камера", self.sim.cast.me().hero.kind.name(), s.pace.scale * 100.0));
             self.fps = (0, Instant::now());
         }
         use wgpu::CurrentSurfaceTexture as T;
@@ -153,8 +157,8 @@ fn play(sim: &mut Sim, script: &str) -> Result<(), String> {
         sim.keys.clear();
         for k in tok[..cut].split('+').filter(|k| !k.is_empty()) {
             sim.keys.insert(match k { "w" => KeyCode::KeyW, "a" => KeyCode::KeyA, "s" => KeyCode::KeyS, "d" => KeyCode::KeyD,
-                "q" => KeyCode::KeyQ, "e" => KeyCode::KeyE, "c" => KeyCode::KeyC, "shift" => KeyCode::ShiftLeft, "weld" => KeyCode::Digit1, "grind" => KeyCode::Digit2,
-                "space" => { sim.jump = true; KeyCode::Space } "tab" => { sim.switch(); continue } "f" => { sim.cast.hop(); continue } "wait" => continue, _ => return Err(format!("нет клавиши «{k}»")) });
+                "q" => KeyCode::KeyQ, "e" => KeyCode::KeyE, "c" => KeyCode::KeyC, "shift" => KeyCode::ShiftLeft,
+                "space" => { sim.jump = true; KeyCode::Space } "tab" => { sim.switch(); continue } "f" => { sim.cast.hop(); continue } "wait" => continue, k => TOOLS.iter().find(|t| t.1 == k).ok_or(format!("нет клавиши «{k}»"))?.0 });
         }
         for _ in 0..(sec / DT).round() as u32 { sim.acc = 0.0; sim.advance(DT * 1.001); }
     }
@@ -212,7 +216,7 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
-    println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
+    println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка, 3 — паяльник, 4 — отбойный молоток, 5 — мультиметр, 6 — огнетушитель;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = App { sim, fixed, backends, screen: None, last: Instant::now(), fps: (0, Instant::now()), drag: false, mouse: None, err: None };
     el.run_app(&mut app).map_err(|e| e.to_string())?;

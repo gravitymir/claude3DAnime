@@ -29,6 +29,7 @@ pub struct Hero {
     /// жмурится, машет руками — реакция на чужую работу
     pub squint: bool, pub scared: bool,
     tool: Option<Tool>, hold: f32, working: bool, spin: f32,
+    meter: Vec3, pub read: &'static str,
     rng: u32,
 }
 
@@ -55,7 +56,7 @@ impl Hero {
     }
     pub fn new(kind: Kind, pos: Vec3) -> Hero {
         Hero { kind, pos, face: 0.6, vel: Vec3::ZERO, ground: true, pre: 0.0, jump_h: 0.0,
-            sq: 1.0, sq_v: 0.0, crouch: 0.0, phase: 0.0, t: 0.0, blink: 0.0, next_blink: 1.5, closed: 0.0, look: Vec2::ZERO, look_t: Vec2::ZERO, arms: 0.0, arms_t: 0.0, squint: false, scared: false, tool: None, hold: 0.0, working: false, spin: 0.0,
+            sq: 1.0, sq_v: 0.0, crouch: 0.0, phase: 0.0, t: 0.0, blink: 0.0, next_blink: 1.5, closed: 0.0, look: Vec2::ZERO, look_t: Vec2::ZERO, arms: 0.0, arms_t: 0.0, squint: false, scared: false, tool: None, hold: 0.0, working: false, spin: 0.0, meter: Vec3::ZERO, read: "0.00",
             rng: 0x2f6e2b1 + kind as u32 * 7919 }
     }
 
@@ -65,13 +66,25 @@ impl Hero {
         (self.rng >> 8) as f32 / (1u32 << 24) as f32
     }
 
-    pub fn eye_pos(&self) -> Vec3 { self.pos + Vec3::Y * (self.kind.eyes().0 * (0.5 + 0.5 * self.sq) - self.crouch * 0.8) }
+    pub fn eye_pos(&self) -> Vec3 { self.pos + Vec3::Y * (self.kind.eyes().0 * (0.5 + 0.5 * self.sq) - self.crouch * 0.8 + self.lift()) }
+    /// Насколько его поднял отбойный молоток
+    pub fn lift(&self) -> f32 {
+        if self.tool != Some(Tool::Jack) { return 0.0; }
+        let k = self.hold.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) * models::JACK
+    }
 
     pub fn step(&mut self, w: &World, want: Intent, dt: f32) {
         self.look_t = Vec2::ZERO; self.arms_t = 0.0;
-        self.working = want.tool.is_some() && self.ground;
+        // другой инструмент — сперва убрать прежний
+        let swap = self.tool.is_some() && want.tool != self.tool && self.hold > 0.05;
+        self.working = want.tool.is_some() && self.ground && !swap;
         if self.working { self.tool = want.tool; }
-        let speed = if self.working { 3.5 } else if want.crouch { 4.0 } else if want.run { 22.0 } else { 11.0 };
+        if self.working && self.tool == Some(Tool::Meter) && (self.hold < 0.05 || self.meter.distance(self.pos) > 10.0) {
+            let side = Vec3::new(-self.face.cos(), 0.0, self.face.sin()) * 6.5;               // прибор ставит справа, на то, что там есть
+            let p = self.pos + side; self.meter = p.with_y(w.floor(p.x, p.z, 1.6, f32::MAX));
+        }
+        let up = self.lift() > 1.0;
+        let speed = if up { 2.0 } else if self.working { 3.5 } else if want.crouch { 4.0 } else if want.run { 22.0 } else { 11.0 };
         let v = want.dir.clamp_length_max(1.0) * speed;
         self.vel.x = lerp(self.vel.x, v.x, dt * 12.0);
         self.vel.z = lerp(self.vel.z, v.y, dt * 12.0);
@@ -96,7 +109,7 @@ impl Hero {
         }
 
         // прыжок: присел, оттолкнулся, приземлился — тело пружинит
-        if want.jump && self.ground && self.pre <= 0.0 { self.pre = 0.07; self.jump_h = if want.high { 10.0 } else { 4.5 }; }
+        if want.jump && !up && self.ground && self.pre <= 0.0 { self.pre = 0.07; self.jump_h = if want.high { 10.0 } else { 4.5 }; }
         let floor = w.floor(self.pos.x, self.pos.z, R_FLOOR, self.pos.y + STEP);
         if self.pre > 0.0 {
             self.pre -= dt;
@@ -125,7 +138,7 @@ impl Hero {
         self.blink -= dt;
         self.closed = lerp(self.closed, (self.blink > 0.0 || self.squint) as u8 as f32, dt * 30.0);
         if self.scared { self.arms_t = 0.75 + 0.25 * (self.t * 24.0).sin(); }
-        self.hold = lerp(self.hold, self.working as u8 as f32, dt * if self.working { 14.0 } else { 9.0 });
+        self.hold = lerp(self.hold, self.working as u8 as f32, dt * if self.tool == Some(Tool::Jack) { 6.0 } else if self.working { 14.0 } else { 9.0 });
         if !self.working && self.hold < 0.02 { self.tool = None; }
         self.spin = (self.spin + dt * 55.0) % std::f32::consts::TAU;
         self.look = self.look.lerp(self.look_t, (dt * 8.0).min(1.0));
@@ -144,6 +157,8 @@ impl Hero {
         self.animate(0.0, 1.05, dt);
     }
     pub fn launch(&mut self, v: Vec3) { self.vel = v; self.ground = false; self.pre = 0.0; self.sq_v += 7.0; }
+    /// Подбросило: ход сохраняется
+    pub fn bump(&mut self, up: f32) { self.vel.y = up; self.ground = false; self.pre = 0.0; self.sq_v += 5.0; }
     pub fn land(&mut self) { self.ground = true; self.sq_v -= 6.0; self.arms_t = 0.0; }
     pub fn grounded(&self) -> bool { self.ground }
 
@@ -151,8 +166,10 @@ impl Hero {
     pub fn contact(&self, w: &World) -> Option<(Tool, Vec3, Vec3)> {
         if !self.working || self.hold < 0.8 { return None; }
         let d = Vec3::new(self.face.sin(), 0.0, self.face.cos());
-        let p = self.pos + d * models::REACH;
-        Some((self.tool?, p.with_y(w.height(p.x, p.z).clamp(self.pos.y - 0.5, self.pos.y + 3.0) + 0.15), d))
+        let t = self.tool?;
+        if t == Tool::Ext { return Some((t, self.pos + d * 6.6 + Vec3::Y * 4.5, d)); }       // раструб
+        let p = self.pos + d * if t == Tool::Jack { 0.0 } else { models::REACH };
+        Some((t, p.with_y(w.height(p.x, p.z).clamp(self.pos.y - 0.5, self.pos.y + 3.0) + 0.15), d))
     }
 
     /// `body` = false — видим его глазами: только инструмент в руках
@@ -161,8 +178,9 @@ impl Hero {
         let root = Mat4::from_translation(self.pos) * Mat4::from_rotation_y(self.face)
             * Mat4::from_scale(Vec3::new(1.0 / s.sqrt(), s, 1.0 / s.sqrt()));
         let pose = Pose { run: (Vec2::new(self.vel.x, self.vel.z).length() / 5.0).min(1.0), phase: self.phase,
-            ground: self.ground, crouch: self.crouch, closed: self.closed, look: self.look, arms_up: self.arms, tool: self.tool, hold: self.hold, spin: self.spin };
-        if body { models::draw(self.kind, out, root, &pose); }
+            ground: self.ground, crouch: self.crouch, closed: self.closed, look: self.look, arms_up: self.arms, tool: self.tool, hold: self.hold, spin: self.spin, meter: self.meter, read: self.read };
+        let jolt = if self.lift() > 1.0 { (self.spin * 2.0).sin().abs() * 0.5 } else { 0.0 };
+        if body { models::draw(self.kind, out, Mat4::from_translation(Vec3::Y * (self.lift() + jolt)) * root, &pose); }
         if self.kind == Kind::Clawd { models::tool(out, glass, root, &pose, body); }
     }
 }
