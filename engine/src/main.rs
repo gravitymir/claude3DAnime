@@ -1,0 +1,223 @@
+//! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
+mod camera; mod cast; mod fx; mod glb; mod gpu; mod hero; mod models; mod pace; mod world;
+
+use camera::{Camera, Mode};
+use cast::Cast;
+use models::Tool;
+use hero::Intent;
+use std::{collections::HashSet, path::{Path, PathBuf}, sync::Arc, time::Instant};
+use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::*, event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::{KeyCode, PhysicalKey}, window::{Fullscreen, Window, WindowId}};
+use world::World;
+
+const DT: f32 = 1.0 / 120.0;
+
+struct Sim { world: World, cast: Cast, cam: Camera, keys: HashSet<KeyCode>, jump: bool, acc: f32 }
+
+impl Sim {
+    fn on(&self, k: &[KeyCode]) -> bool { k.iter().any(|k| self.keys.contains(k)) }
+    /// Продвинуть мир на dt секунд шагами одинаковой длины
+    fn advance(&mut self, dt: f32) {
+        use KeyCode::*;
+        self.acc += dt.min(0.1);
+        while self.acc >= DT {
+            self.acc -= DT;
+            let ax = |a: bool, b: bool| a as i32 as f32 - b as i32 as f32;
+            let (f, r) = (ax(self.on(&[KeyW, ArrowUp]), self.on(&[KeyS, ArrowDown])), ax(self.on(&[KeyD, ArrowRight]), self.on(&[KeyA, ArrowLeft])));
+            let turn = ax(self.on(&[KeyE]), self.on(&[KeyQ]));
+            if turn != 0.0 { self.cam.turn(turn * 2.2 * DT, 0.0); }
+            let shift = self.on(&[ShiftLeft, ShiftRight]);
+            let want = Intent { dir: self.cam.dir(f, r), run: shift, jump: std::mem::take(&mut self.jump), high: shift, crouch: self.on(&[KeyC, ControlLeft]), up: self.on(&[Space]),
+                tool: if self.on(&[Digit1]) { Some(Tool::Weld) } else if self.on(&[Digit2]) { Some(Tool::Grind) } else { None } };
+            self.cast.step(&self.world, want, DT);
+        }
+    }
+    fn switch(&mut self) { self.cast.next(); self.cam.follow(&self.cast.me().hero); }
+    fn live(&self, view: &gpu::View) -> gpu::Live { self.cast.live((self.cam.mode == Mode::Eyes).then_some(self.cast.active), view.cam) }
+}
+
+struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, conf: wgpu::SurfaceConfiguration, gpu: gpu::Gpu, pace: pace::Pace }
+
+struct App { sim: Sim, fixed: Option<f32>,  backends: wgpu::Backends, screen: Option<Screen>, last: Instant, fps: (u32, Instant), drag: bool, mouse: Option<(f64, f64)>, err: Option<String> }
+
+impl App {
+    fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let attr = Window::default_attributes().with_title("Клод на плате").with_inner_size(PhysicalSize::new(1280, 720));
+        let window = Arc::new(el.create_window(attr).map_err(|e| e.to_string())?);
+        let inst = gpu::instance(self.backends);
+        let surface = inst.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let ad = gpu::adapter(&inst, Some(&surface))?;
+        let s = window.inner_size();
+        let mut conf = surface.get_default_config(&ad, s.width.max(1), s.height.max(1)).ok_or("окно не поддерживается видеокартой")?;
+        let caps = surface.get_capabilities(&ad);
+        conf.format = caps.formats.iter().copied().find(|f| f.remove_srgb_suffix() != *f).unwrap_or(conf.format);
+        conf.present_mode = wgpu::PresentMode::AutoVsync;
+        let gpu = gpu::Gpu::new(&ad, conf.format, (conf.width, conf.height), &self.sim.world)?;
+        surface.configure(&gpu.device, &conf);
+        let hz = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |h| h as f32 / 1000.0);
+        let mut pace = pace::Pace::new(hz, ad.get_info().device_type == wgpu::DeviceType::IntegratedGpu);
+        pace.window((conf.width, conf.height));
+        if let Some(k) = self.fixed { pace.scale = k; }
+        let mut gpu = gpu; gpu.resize((conf.width, conf.height), pace.scale);
+        let i = ad.get_info();
+        println!("{} через {}, монитор {hz:.0} Гц", i.name, i.backend);
+        self.screen = Some(Screen { window, surface, conf, gpu, pace });
+        self.last = Instant::now();
+        Ok(())
+    }
+    fn frame(&mut self) {
+        let Some(s) = &mut self.screen else { return };
+        let dt = self.last.elapsed().as_secs_f32(); self.last = Instant::now();
+        self.sim.advance(dt);
+        if let Some(ms) = s.gpu.gpu_ms() {
+            if self.fixed.is_none() && s.pace.measure(ms, dt) { s.gpu.resize((s.conf.width, s.conf.height), s.pace.scale); }
+        }
+        self.fps.0 += 1;
+        if self.fps.1.elapsed().as_secs_f32() > 1.0 {
+            let v = self.fps.0 as f32 / self.fps.1.elapsed().as_secs_f32();
+            s.window.set_title(&format!("{} · {v:.0} к/с · чёткость {:.0}% · Tab герой, F слезть/сесть, 1 сварка, 2 болгарка, V камера", self.sim.cast.me().hero.kind.name(), s.pace.scale * 100.0));
+            self.fps = (0, Instant::now());
+        }
+        use wgpu::CurrentSurfaceTexture as T;
+        let t = match s.surface.get_current_texture() {
+            T::Success(t) => t,
+            T::Suboptimal(t) => { drop(t); s.surface.configure(&s.gpu.device, &s.conf); return; }
+            T::Outdated | T::Lost => { s.surface.configure(&s.gpu.device, &s.conf); return; }
+            _ => { std::thread::sleep(std::time::Duration::from_millis(15)); return; }      // окно свёрнуто
+        };
+        let view = self.sim.cam.view(&self.sim.world, self.sim.cast.me(), s.conf.width as f32 / s.conf.height as f32, dt.min(0.1));
+        s.gpu.render(&t.texture.create_view(&Default::default()), &view, &self.sim.live(&view));
+        s.gpu.queue.present(t);
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.screen.is_none() { if let Err(e) = self.open(el) { self.err = Some(e); el.exit(); } }
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        match e {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(z) => if let Some(s) = &mut self.screen { if z.width > 0 && z.height > 0 {
+                (s.conf.width, s.conf.height) = (z.width, z.height);
+                s.surface.configure(&s.gpu.device, &s.conf); if self.fixed.is_none() { s.pace.window((z.width, z.height)); }
+                s.gpu.resize((z.width, z.height), s.pace.scale);
+            }},
+            WindowEvent::Focused(false) => { self.sim.keys.clear(); self.drag = false; }
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, repeat, .. }, .. } => {
+                if state == ElementState::Released { self.sim.keys.remove(&k); return; }
+                self.sim.keys.insert(k);
+                if repeat { return; }
+                match k {
+                    KeyCode::Space => self.sim.jump = true,
+                    KeyCode::KeyV => self.sim.cam.next(&self.sim.cast.me().hero),
+                    KeyCode::Tab => self.sim.switch(),
+                    KeyCode::KeyF => self.sim.cast.hop(),
+                    KeyCode::F11 => if let Some(s) = &self.screen {
+                        s.window.set_fullscreen(if s.window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) });
+                    },
+                    KeyCode::Escape => el.exit(),
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseInput { state, .. } => self.drag = state == ElementState::Pressed,
+            WindowEvent::CursorMoved { position: p, .. } => {
+                if let (true, Some((x, y))) = (self.drag, self.mouse) { self.sim.cam.turn((p.x - x) as f32 * 0.005, (p.y - y) as f32 * 0.005); }
+                self.mouse = Some((p.x, p.y));
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.sim.cam.wheel(match delta {
+                MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0 }),
+            WindowEvent::RedrawRequested => self.frame(),
+            _ => {}
+        }
+    }
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) { if let Some(s) = &self.screen { s.window.request_redraw(); } }
+}
+
+/// Плата по умолчанию — последняя версия из ленты, в стиле KiCad; нет ленты — board/board-galv.glb.
+fn default_board(root: &Path) -> PathBuf {
+    let last = || -> Option<PathBuf> {
+        let j: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("timeline/out/drain_watcher.json")).ok()?).ok()?;
+        j["commits"].as_array()?.iter().rev().filter_map(|c| c["glb"].as_str()).map(|p| root.join("timeline").join(p.replace("/boards/", "/boards-kicad/")))
+            .chain(j["commits"].as_array()?.iter().rev().filter_map(|c| c["glb"].as_str()).map(|p| root.join("timeline").join(p)))
+            .find(|p| p.is_file())
+    };
+    last().unwrap_or(root.join("board/board-galv.glb"))
+}
+
+/// «w2 shift+w1 space d0.5»: какие клавиши держать и сколько секунд (без числа — нажать и подождать 0,1 с)
+fn play(sim: &mut Sim, script: &str) -> Result<(), String> {
+    for tok in script.split_whitespace() {
+        let cut = tok.find(|c: char| c.is_ascii_digit()).unwrap_or(tok.len());
+        let sec: f32 = if cut < tok.len() { tok[cut..].parse().map_err(|_| format!("не понял «{tok}»"))? } else { 0.1 };
+        sim.keys.clear();
+        for k in tok[..cut].split('+').filter(|k| !k.is_empty()) {
+            sim.keys.insert(match k { "w" => KeyCode::KeyW, "a" => KeyCode::KeyA, "s" => KeyCode::KeyS, "d" => KeyCode::KeyD,
+                "q" => KeyCode::KeyQ, "e" => KeyCode::KeyE, "c" => KeyCode::KeyC, "shift" => KeyCode::ShiftLeft, "weld" => KeyCode::Digit1, "grind" => KeyCode::Digit2,
+                "space" => { sim.jump = true; KeyCode::Space } "tab" => { sim.switch(); continue } "f" => { sim.cast.hop(); continue } "wait" => continue, _ => return Err(format!("нет клавиши «{k}»")) });
+        }
+        for _ in 0..(sec / DT).round() as u32 { sim.acc = 0.0; sim.advance(DT * 1.001); }
+    }
+    sim.keys.clear();
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let (mut board, mut shot, mut script, mut size, mut mode, mut bench) = (None, None, String::new(), (1280, 720), Mode::Behind, 0u32);
+    let mut fixed = None;
+    let mut backends = wgpu::Backends::VULKAN;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        let mut val = || args.next().ok_or(format!("{a}: нет значения"));
+        match a.as_str() {
+            "--shot" => shot = Some(val()?),
+            "--keys" => script = val()?,
+            "--cam" => mode = match val()?.as_str() { "behind" => Mode::Behind, "eyes" => Mode::Eyes, "board" => Mode::Board, x => return Err(format!("нет камеры «{x}»")) },
+            "--size" => { let v = val()?; let (w, h) = v.split_once('x').ok_or("--size ШxВ")?;
+                size = (w.parse().map_err(|_| "--size ШxВ")?, h.parse().map_err(|_| "--size ШxВ")?); }
+            "--bench" => bench = val()?.parse().map_err(|_| "--bench число кадров")?,
+            "--scale" => fixed = Some(val()?.parse::<f32>().ok().filter(|k| (0.2..=1.0).contains(k)).ok_or("--scale от 0.2 до 1")?),
+            "--backend" => backends = match val()?.as_str() { "vulkan" => wgpu::Backends::VULKAN, "dx12" => wgpu::Backends::DX12, "gl" => wgpu::Backends::GL, x => return Err(format!("нет «{x}»")) },
+            x if x.starts_with('-') => return Err(format!("не знаю {x}")),
+            _ => board = Some(PathBuf::from(&a)),
+        }
+    }
+    let board = board.unwrap_or_else(|| default_board(&root));
+    let t = Instant::now();
+    let world = World::new(glb::load(&board)?, board.to_string_lossy().contains("boards-kicad"))?;
+    println!("{}: {:.0}×{:.0}, загрузка {:.1} с", board.display(), world.max.x - world.min.x, world.max.z - world.min.z, t.elapsed().as_secs_f32());
+    let cast = Cast::new(&world);
+    let mut cam = Camera::new(Mode::Behind, &cast.me().hero);
+    while cam.mode != mode { cam.next(&cast.me().hero); }
+    let mut sim = Sim { world, cast, cam, keys: HashSet::new(), jump: false, acc: 0.0 };
+    play(&mut sim, &script)?;
+
+    if shot.is_some() || bench > 0 {
+        let ad = gpu::adapter(&gpu::instance(backends), None)?;
+        let i = ad.get_info();
+        println!("{} через {}; {} в {:.1}", i.name, i.backend, sim.cast.me().hero.kind.name(), sim.cast.me().hero.pos);
+        let mut g = gpu::Gpu::new(&ad, wgpu::TextureFormat::Rgba8UnormSrgb, size, &sim.world)?;
+        g.resize(size, fixed.unwrap_or(1.0));
+        sim.cam.settle(&sim.world, sim.cast.me());
+        let view = sim.cam.view(&sim.world, sim.cast.me(), size.0 as f32 / size.1 as f32, 0.0);
+        let live = sim.live(&view);
+        let im = g.shot(&view, &live)?;
+        if let Some(p) = shot { im.save(&p).map_err(|e| e.to_string())?; println!("снимок: {p}"); }
+        if bench > 0 {
+            let t = Instant::now();
+            for _ in 0..bench { g.shot(&view, &live)?; }
+            let all = t.elapsed().as_secs_f32() * 1000.0 / bench as f32;
+            println!("{}×{}: {:.1} мс на кадр, с чтением в память {all:.1} мс", size.0, size.1, g.bench(bench, &view, &live)?);
+        }
+        return Ok(());
+    }
+    println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
+    let el = EventLoop::new().map_err(|e| e.to_string())?;
+    let mut app = App { sim, fixed, backends, screen: None, last: Instant::now(), fps: (0, Instant::now()), drag: false, mouse: None, err: None };
+    el.run_app(&mut app).map_err(|e| e.to_string())?;
+    if app.err.is_none() { let h = &app.sim.cast.me().hero; println!("{} остановился в {:.1}", h.kind.name(), h.pos); }
+    app.err.map_or(Ok(()), Err)
+}
+
+fn main() { if let Err(e) = run() { eprintln!("ошибка: {e}"); std::process::exit(1); } }

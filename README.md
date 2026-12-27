@@ -17,6 +17,7 @@
 | `recordings/` | готовые ролики |
 | `model/` | Клод для 3D-печати: `clawd_mascot.3mf` / `.zcad` (ZeroCAD), превью `.jpg` |
 | `old/` | прошлые версии страницы |
+| `engine/` | свой движок на Rust (wgpu, Vulkan) для будущей игры: Клод ходит по плате, см. `engine/README.md` |
 
 Нужны Rust (cargo), Chrome (или Edge) и ffmpeg (`C:\Users\gravi\ffmpeg\bin` подхватывается сам).
 

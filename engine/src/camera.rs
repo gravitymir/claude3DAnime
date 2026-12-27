@@ -1,0 +1,68 @@
+//! Три камеры: за спиной, глазами героя и общий вид платы.
+use crate::{cast::{Actor, Seat}, gpu::View, hero::Hero, world::World};
+use glam::{Mat4, Vec2, Vec3};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode { Behind, Eyes, Board }
+
+pub struct Camera {
+    pub mode: Mode,
+    /// Куда смотрит камера по горизонтали и наклон вниз, радианы
+    pub yaw: f32, pub pitch: f32,
+    pub dist: f32,
+    pub zoom: f32,
+    at: Vec3, lift: f32,
+}
+
+impl Camera {
+    pub fn new(mode: Mode, h: &Hero) -> Camera {
+        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, at: h.pos, lift: 0.0 }
+    }
+    pub fn turn(&mut self, dx: f32, dy: f32) {
+        self.yaw -= dx; 
+        self.pitch = (self.pitch + dy).clamp(if self.mode == Mode::Eyes { -1.3 } else { 0.06 }, 1.4);
+    }
+    pub fn wheel(&mut self, k: f32) {
+        if self.mode == Mode::Board { self.zoom = (self.zoom * 0.9f32.powf(k)).clamp(0.25, 1.8); }
+        else { self.dist = (self.dist * 0.9f32.powf(k)).clamp(12.0, 90.0); }
+    }
+    pub fn next(&mut self, h: &Hero) {
+        self.mode = match self.mode { Mode::Behind => Mode::Eyes, Mode::Eyes => Mode::Board, Mode::Board => Mode::Behind };
+        match self.mode { Mode::Eyes => { self.yaw = h.face; self.pitch = 0.15; } Mode::Behind => { self.yaw = h.face; self.pitch = 0.42; } _ => { self.yaw = 3.78; self.pitch = 0.75; } }
+    }
+    /// Переключились на другого героя — встать за ним
+    pub fn follow(&mut self, h: &Hero) { if self.mode != Mode::Board { self.yaw = h.face; } self.at = h.pos; }
+    /// Клавиши «вперёд/вправо» — относительно взгляда камеры
+    pub fn dir(&self, fwd: f32, right: f32) -> Vec2 {
+        let (s, c) = self.yaw.sin_cos();
+        Vec2::new(s * fwd - c * right, c * fwd + s * right).clamp_length_max(1.0)
+    }
+    pub fn view(&mut self, w: &World, a: &Actor, aspect: f32, dt: f32) -> View {
+        let h = &a.hero;
+        let dist = self.dist * if a.seat == Seat::Riding { 1.4 } else { 1.0 };         // с облаком герой крупнее
+        let look = Vec3::new(self.yaw.sin() * self.pitch.cos(), -self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
+        let (eye, fov) = match self.mode {
+            Mode::Eyes => (h.eye_pos() + Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()) * h.kind.eyes().1, 72.0f32),
+            Mode::Behind => {
+                self.at = self.at.lerp(h.pos + Vec3::Y * if a.seat == Seat::Riding { 8.0 } else { 4.5 }, (dt * 12.0).min(1.0));
+                // деталь между камерой и героем — поднимаемся над ней
+                let mut need = 0.0f32;
+                for i in 1..=12 {
+                    let k = i as f32 / 12.0;
+                    let p = self.at - look * dist * k;
+                    need = need.max((w.floor(p.x, p.z, 0.8, f32::MAX) + 1.2 - p.y) / k.max(0.35));
+                }
+                self.lift += (need.max(0.0).min(dist) - self.lift) * (dt * 6.0).min(1.0);
+                let mut e = self.at - look * dist + Vec3::Y * self.lift;
+                e.y = e.y.max(w.floor(e.x, e.z, 1.0, f32::MAX) + 1.0);
+                (e, 50.0)
+            }
+            Mode::Board => (w.center() - look * (w.max - w.min).length() * 1.7 * self.zoom, 32.0),
+        };
+        let to = match self.mode { Mode::Behind => self.at, Mode::Eyes => eye + look, Mode::Board => w.center() };
+        View { vp: Mat4::perspective_rh(fov.to_radians(), aspect, 0.3, 1200.0) * Mat4::look_at_rh(eye, to, Vec3::Y), cam: eye, focus: if self.mode == Mode::Board { w.center() } else { h.pos },
+            reach: if self.mode == Mode::Board { (w.max - w.min).length() * 0.5 + 45.0 } else { 70.0 } }
+    }
+    /// Встать сразу на место, без плавного подъезда (для снимков)
+    pub fn settle(&mut self, w: &World, h: &Actor) { for _ in 0..120 { self.view(w, h, 1.0, 0.1); } }
+}

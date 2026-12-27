@@ -1,0 +1,173 @@
+//! Мир: плата из .glb, стол под ней и карта высот, по которой ходят.
+use crate::glb;
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec2, Vec3};
+use std::collections::BTreeMap;
+
+/// Единиц сцены в метре — как на странице: 1000 / 1,225 × 2,5 (Клод ростом 6 единиц).
+pub const SCALE: f32 = 1000.0 / 1.225 * 2.5;
+const CELL: f32 = 0.25;
+/// Половина стороны стола
+pub const TABLE: f32 = 400.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub nrm: [f32; 3],
+    pub uv: [f32; 2],
+    pub col: [f32; 4],
+    /// металл, шероховатость, свечение, 1 — сетка стола
+    pub mat: [f32; 4],
+}
+
+#[derive(Default)]
+pub struct Mesh { pub v: Vec<Vertex>, pub i: Vec<u32> }
+
+impl Mesh {
+    /// Брусок: единичный куб, растянутый и поставленный матрицей.
+    pub fn cube(&mut self, m: Mat4, col: [f32; 3], mat: [f32; 4]) {
+        let nm = m.inverse().transpose();
+        for axis in 0..3 { for s in [-1.0f32, 1.0] {
+            let mut n = [0.0; 3]; n[axis] = s;
+            let (mut a, mut b) = (Vec3::ZERO, Vec3::ZERO);
+            a[(axis + 1) % 3] = 0.5; b[(axis + 2) % 3] = 0.5;
+            let c = Vec3::from(n) * 0.5;
+            let nrm = nm.transform_vector3(n.into()).normalize_or_zero().into();
+            let o = self.v.len() as u32;
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                self.v.push(Vertex { pos: m.transform_point3(c + a * x + b * y).into(), nrm, uv: [0.0; 2],
+                    col: [col[0], col[1], col[2], 1.0], mat });
+            }
+            let q = if s > 0.0 { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
+            self.i.extend(q.map(|k| o + k));
+        }}
+    }
+}
+
+/// Сетка с одной текстурой (или без неё): один вызов отрисовки.
+pub struct Batch { pub mesh: Mesh, pub image: Option<usize>, pub blend: bool }
+
+pub struct World {
+    pub batches: Vec<Batch>,
+    pub images: Vec<image::RgbaImage>,
+    pub min: Vec3,
+    pub max: Vec3,
+    /// Высота стола под платой
+    pub table: f32,
+    grid: Vec<f32>, nx: usize, nz: usize, org: Vec2,
+}
+
+const MASK_LO: [f32; 3] = [22.0, 84.0, 46.0];      // маска над пустым текстолитом
+const MASK_HI: [f32; 3] = [62.0, 146.0, 66.0];     // над медью
+
+fn kicad_green(g: &mut glb::Glb) {
+    let linear = |c: f32| ((c / 255.0 + 0.055) / 1.055).powf(2.4);
+    for m in &mut g.materials {                          // торец платы
+        let c = &mut m.color;
+        if m.image.is_none() && c[1] > c[0] * 1.15 && c[1] > c[2] * 1.4 && c[1] < 0.35 { for k in 0..3 { c[k] = linear(MASK_LO[k]); } }
+    }
+    for im in &mut g.images { for p in im.pixels_mut() {
+        if p.0[..3].iter().any(|&c| c > 100) { continue; }      // шелкография, площадки, золото
+        let t = ((p.0[0] as f32 - 24.0) / 48.0).clamp(0.0, 1.0);
+        for k in 0..3 { p.0[k] = (MASK_LO[k] + (MASK_HI[k] - MASK_LO[k]) * t) as u8; }
+    }}
+}
+
+impl World {
+    /// `green` — перекрасить оливковую маску kroute в зелёный KiCad, как на странице
+    pub fn new(mut g: glb::Glb, green: bool) -> Result<World, String> {
+        if green { kicad_green(&mut g); }
+        let mut groups: BTreeMap<(bool, Option<usize>), Mesh> = BTreeMap::new();
+        let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+        let mut low = 0.0f32;
+        let mut tris: Vec<[Vec3; 3]> = vec![];
+        for p in &g.parts {
+            if matches!(p.node.as_str(), "Clawd" | "Octo") { continue; }      // фигурки из файла: герои у нас живые
+            let m = g.materials.get(p.material).ok_or("нет материала")?;
+            let mesh = groups.entry((m.blend, m.image)).or_default();
+            let o = mesh.v.len() as u32;
+            let glow = m.emissive.iter().cloned().fold(0.0, f32::max);
+            // светится — цвет берём у свечения
+            let c = if glow > 0.05 { [m.emissive[0] / glow, m.emissive[1] / glow, m.emissive[2] / glow, m.color[3]] } else { m.color };
+            for k in 0..p.pos.len() {
+                let q = p.pos[k] * SCALE;
+                if p.node == "board" { min = min.min(q); max = max.max(q); }
+                low = low.min(q.y);
+                mesh.v.push(Vertex { pos: q.into(), nrm: p.nrm[k].into(), uv: p.uv[k].into(), col: c, mat: [m.metal, m.rough, glow.min(4.0), 0.0] });
+            }
+            mesh.i.extend(p.idx.iter().map(|i| i + o));
+            tris.extend(p.idx.chunks_exact(3).map(|t| [0, 1, 2].map(|k| p.pos[t[k] as usize] * SCALE)));
+        }
+        if min.x > max.x { return Err("в файле нет платы (узла board)".into()); }
+        let table = low - 0.05;
+        let mut w = World { batches: vec![], images: g.images, min, max, table, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
+        w.rasterize(&tris);
+        // стол — большой коврик, рисунок сетки делает шейдер
+        let t = groups.entry((false, None)).or_default();
+        let o = t.v.len() as u32;
+        for (x, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {
+            t.v.push(Vertex { pos: [x * TABLE, table, z * TABLE], nrm: [0.0, 1.0, 0.0], uv: [0.0; 2], col: [0.035, 0.075, 0.085, 1.0], mat: [0.0, 0.85, 0.0, 1.0] });
+        }
+        t.i.extend([0, 1, 2, 0, 2, 3].map(|k| k + o));
+        w.batches = groups.into_iter().map(|((blend, image), mesh)| Batch { mesh, image, blend }).collect();
+        Ok(w)
+    }
+
+    /// Карта высот по настоящей геометрии: в каждой клетке — самая высокая точка треугольников над ней.
+    fn rasterize(&mut self, tris: &[[Vec3; 3]]) {
+        let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
+        for v in tris.iter().flatten() { let p = Vec2::new(v.x, v.z); lo = lo.min(p); hi = hi.max(p); }
+        self.org = lo;
+        self.nx = ((hi.x - lo.x) / CELL) as usize + 1; self.nz = ((hi.y - lo.y) / CELL) as usize + 1;
+        self.grid = vec![self.table; self.nx * self.nz];
+        for t in tris {
+            let g = t.map(|v| Vec3::new((v.x - lo.x) / CELL, v.y, (v.z - lo.y) / CELL));
+            for v in g {                                                   // мелочь тоньше клетки — по вершинам
+                let j = v.z as usize * self.nx + v.x as usize;
+                self.grid[j] = self.grid[j].max(v.y);
+            }
+            let d = (g[1].x - g[0].x) * (g[2].z - g[0].z) - (g[2].x - g[0].x) * (g[1].z - g[0].z);
+            if d.abs() < 1e-6 { continue; }
+            let a = g[0].min(g[1]).min(g[2]); let b = g[0].max(g[1]).max(g[2]);
+            for k in a.z as usize..=(b.z as usize).min(self.nz - 1) { for i in a.x as usize..=(b.x as usize).min(self.nx - 1) {
+                let (x, z) = (i as f32 + 0.5 - g[0].x, k as f32 + 0.5 - g[0].z);
+                let u = (x * (g[2].z - g[0].z) - (g[2].x - g[0].x) * z) / d;
+                let v = ((g[1].x - g[0].x) * z - x * (g[1].z - g[0].z)) / d;
+                if u < 0.0 || v < 0.0 || u + v > 1.0 { continue; }
+                let h = g[0].y + u * (g[1].y - g[0].y) + v * (g[2].y - g[0].y);
+                let j = k * self.nx + i;
+                self.grid[j] = self.grid[j].max(h);
+            }}
+        }
+    }
+
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let (i, k) = ((x - self.org.x) / CELL, (z - self.org.y) / CELL);
+        if i < 0.0 || k < 0.0 || i >= self.nx as f32 || k >= self.nz as f32 { return self.table; }
+        self.grid[k as usize * self.nx + i as usize]
+    }
+
+    /// Самое высокое место в круге радиуса r, но не выше `cap` (что выше — стена, а не пол).
+    pub fn floor(&self, x: f32, z: f32, r: f32, cap: f32) -> f32 {
+        let mut h = self.table;
+        self.disc(x, z, r, |y| if y <= cap { h = h.max(y) });
+        h
+    }
+    /// Есть ли в круге что-то выше `cap`
+    pub fn wall(&self, x: f32, z: f32, r: f32, cap: f32) -> bool {
+        let mut hit = false;
+        self.disc(x, z, r, |y| hit |= y > cap);
+        hit
+    }
+    fn disc(&self, x: f32, z: f32, r: f32, mut f: impl FnMut(f32)) {
+        let n = (r / CELL).ceil() as i32;
+        for k in -n..=n { for i in -n..=n {
+            let (dx, dz) = (i as f32 * CELL, k as f32 * CELL);
+            if dx * dx + dz * dz <= r * r { f(self.height(x + dx, z + dz)); }
+        }}
+    }
+    /// Самая высокая точка деталей
+    pub fn top(&self) -> f32 { self.grid.iter().cloned().fold(0.0, f32::max) }
+    pub fn center(&self) -> Vec3 { (self.min + self.max) * 0.5 }
+}
