@@ -1,5 +1,5 @@
 //! Герой: ходьба, прыжки, пружинистое тело и моргание — как на странице. Облик — в models.rs.
-use crate::{models::{self, Kind, Pose, Tool}, world::{Mesh, World, TABLE}};
+use crate::{models::{self, Kind, Pose, Tool}, world::{Mesh, World}};
 use glam::{Mat4, Vec2, Vec3};
 
 const G: f32 = 60.0;
@@ -85,14 +85,16 @@ impl Hero {
         }
         let up = self.lift() > 1.0;
         let speed = if up { 2.0 } else if self.working { 3.5 } else if want.crouch { 4.0 } else if want.run { 22.0 } else { 11.0 };
+        let speed = if w.land.as_ref().is_some_and(|l| l.wet(self.pos.x, self.pos.z) && self.pos.y < l.water) { speed * 0.6 } else { speed };     // плывёт
         let v = want.dir.clamp_length_max(1.0) * speed;
         self.vel.x = lerp(self.vel.x, v.x, dt * 12.0);
         self.vel.z = lerp(self.vel.z, v.y, dt * 12.0);
 
         // стены: сначала целиком, потом вдоль каждой оси — скользим вдоль деталей
         let (x, z) = (self.pos.x, self.pos.z);
-        let lim = TABLE - 5.0;
-        let (nx, nz) = ((x + self.vel.x * dt).clamp(-lim, lim), (z + self.vel.z * dt).clamp(-lim, lim));
+        let c = w.center(); let c = Vec2::new(c.x, c.z);
+        let q = c + (Vec2::new(x + self.vel.x * dt, z + self.vel.z * dt) - c).clamp_length_max(w.edge() - 5.0);
+        let (nx, nz) = (q.x, q.y);
         let cap = self.pos.y + STEP;
         let stuck = w.wall(x, z, R_WALL, cap);            // уже зацепились краем (упал рядом с деталью) — дадим уйти туда, где свободнее
         let free = |x: f32, z: f32| !w.wall(x, z, if stuck { R_FLOOR } else { R_WALL }, cap);
@@ -198,13 +200,18 @@ pub mod tests {
             uv: vec![Vec2::ZERO; m.v.len()], idx: m.i }
     }
     /// Плата 100×100, посередине — низкая деталь (1) и высокая стена (12)
-    pub fn world() -> World {
+    pub fn world() -> World { build(false) }
+    /// Та же плата на поляне
+    pub fn meadow() -> World { build(true) }
+    fn build(forest: bool) -> World {
         let mat = Material { name: String::new(), color: [1.0; 4], metal: 0.0, rough: 1.0, emissive: [0.0; 3], image: None, blend: false };
         World::new(Glb { materials: vec![mat], images: vec![], parts: vec![
             block("board", Vec3::new(-50.0, -3.0, -50.0), Vec3::new(50.0, 0.0, 50.0)),
             block("low", Vec3::new(-40.0, 0.0, 10.0), Vec3::new(-10.0, 3.0, 20.0)),
             block("wall", Vec3::new(10.0, 0.0, 10.0), Vec3::new(40.0, 12.0, 14.0)),
-        ] }, false).unwrap()
+        ].into_iter().chain(["Q1", "U1", "D1"].into_iter().enumerate().filter(|_| forest).map(|(i, n)| {
+            let p = Vec3::new(i as f32 * 30.0 - 30.0, 0.0, -30.0); block(n, p, p + Vec3::new(4.0, 1.5, 4.0))
+        })).collect() }, false, forest).unwrap()
     }
     fn go(h: &mut Hero, w: &World, dir: Vec2, sec: f32, jump: bool) {
         for i in 0..(sec * 120.0) as u32 { h.step(w, Intent { dir, jump: jump && i % 60 == 20, high: true, run: true, ..Default::default() }, 1.0 / 120.0); }

@@ -1,5 +1,5 @@
 //! Мир: плата из .glb, стол под ней и карта высот, по которой ходят.
-use crate::{glb, text::MARK};
+use crate::{glb, land::{self, Land}, text::MARK};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -57,6 +57,8 @@ pub struct World {
     pub table: f32,
     /// Детали по именам («U4»): нижний и верхний угол
     pub parts: BTreeMap<String, (Vec3, Vec3)>,
+    /// поляна вокруг платы; нет её — плата лежит на столе
+    pub land: Option<Land>,
     grid: Vec<f32>, nx: usize, nz: usize, org: Vec2,
 }
 
@@ -78,7 +80,8 @@ fn kicad_green(g: &mut glb::Glb) {
 
 impl World {
     /// `green` — перекрасить оливковую маску kroute в зелёный KiCad, как на странице
-    pub fn new(mut g: glb::Glb, green: bool) -> Result<World, String> {
+    /// `forest` — вокруг поляна, иначе стол
+    pub fn new(mut g: glb::Glb, green: bool, forest: bool) -> Result<World, String> {
         if green { kicad_green(&mut g); }
         let mut groups: BTreeMap<(bool, Option<usize>), Mesh> = BTreeMap::new();
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
@@ -128,10 +131,18 @@ impl World {
         }
         if min.x > max.x { return Err("в файле нет платы (узла board)".into()); }
         let table = low - 0.05;
-        let mut w = World { batches: vec![], images: g.images, min, max, table, parts, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
+        let mut w = World { batches: vec![], images: g.images, min, max, table, parts, land: None, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
         w.rasterize(&tris);
-        // стол — большой коврик, рисунок сетки делает шейдер
         let t = groups.entry((false, None)).or_default();
+        if forest {
+            let mut l = Land::new(land::Site { min, max, table, height: &|x, z| w.height(x, z) });
+            let m = std::mem::take(&mut l.mesh); let o = t.v.len() as u32;
+            t.v.extend(m.v); t.i.extend(m.i.iter().map(|i| i + o));
+            w.land = Some(l);
+            w.batches = groups.into_iter().map(|((blend, image), mesh)| Batch { mesh, image, blend }).collect();
+            return Ok(w);
+        }
+        // стол — большой коврик, рисунок сетки делает шейдер
         let o = t.v.len() as u32;
         for (x, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {
             t.v.push(Vertex { pos: [x * TABLE, table, z * TABLE], nrm: [0.0, 1.0, 0.0], uv: [0.0; 2], col: [0.035, 0.075, 0.085, 1.0], mat: [0.0, 0.85, 0.0, 1.0] });
@@ -170,14 +181,23 @@ impl World {
     }
 
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        let (i, k) = ((x - self.org.x) / CELL, (z - self.org.y) / CELL);
-        if i < 0.0 || k < 0.0 || i >= self.nx as f32 || k >= self.nz as f32 { return self.table; }
-        self.grid[k as usize * self.nx + i as usize]
+        let g = self.cell(x, z).unwrap_or(f32::MIN);
+        self.land.as_ref().map_or(self.table, |l| l.height(x, z)).max(g)
     }
+    /// Высота самой платы с деталями; рядом с ней — ничего
+    fn cell(&self, x: f32, z: f32) -> Option<f32> {
+        let (i, k) = ((x - self.org.x) / CELL, (z - self.org.y) / CELL);
+        if i < 0.0 || k < 0.0 || i >= self.nx as f32 || k >= self.nz as f32 { return None; }
+        Some(self.grid[k as usize * self.nx + i as usize])
+    }
+    /// Не дальше `d` от прямоугольника платы
+    pub fn board_near(&self, p: Vec3, d: f32) -> bool { p.x > self.min.x - d && p.x < self.max.x + d && p.z > self.min.z - d && p.z < self.max.z + d }
+    /// Половина стороны, по которой можно ходить
+    pub fn edge(&self) -> f32 { if self.land.is_some() { land::EDGE } else { TABLE } }
 
     /// Самое высокое место в круге радиуса r, но не выше `cap` (что выше — стена, а не пол).
     pub fn floor(&self, x: f32, z: f32, r: f32, cap: f32) -> f32 {
-        let mut h = self.table;
+        let mut h = self.land.as_ref().map_or(self.table, |l| l.floor(x, z, r, cap));
         self.disc(x, z, r, |y| if y <= cap { h = h.max(y) });
         h
     }
@@ -185,13 +205,15 @@ impl World {
     pub fn wall(&self, x: f32, z: f32, r: f32, cap: f32) -> bool {
         let mut hit = false;
         self.disc(x, z, r, |y| hit |= y > cap);
-        hit
+        hit || self.land.as_ref().is_some_and(|l| l.wall(x, z, r, cap))
     }
     fn disc(&self, x: f32, z: f32, r: f32, mut f: impl FnMut(f32)) {
+        let far = |v: f32, a: f32, n: usize| v + r < a || v - r > a + n as f32 * CELL;
+        if far(x, self.org.x, self.nx) || far(z, self.org.y, self.nz) { return; }
         let n = (r / CELL).ceil() as i32;
         for k in -n..=n { for i in -n..=n {
             let (dx, dz) = (i as f32 * CELL, k as f32 * CELL);
-            if dx * dx + dz * dz <= r * r { f(self.height(x + dx, z + dz)); }
+            if dx * dx + dz * dz <= r * r { if let Some(y) = self.cell(x + dx, z + dz) { f(y); } }
         }}
     }
     /// Где встать, чтобы дотянуться инструментом до детали: свободное место у края, поближе к `from`
@@ -214,6 +236,16 @@ impl World {
         }
         None
     }
+
+    /// Докуда по плате можно дойти, перепрыгивая низкое, от точки `from`: клетки 1,5 единицы
+    pub fn walkable(&self, from: Vec3) -> std::collections::HashSet<(i32, i32)> {
+        let ok = |c: (i32, i32)| { let (x, z) = (c.0 as f32 * 1.5, c.1 as f32 * 1.5); self.board_near(Vec3::new(x, 0.0, z), 0.0) && self.height(x, z) > -0.9 && !self.wall(x, z, 2.6, 4.0) };
+        let c = Self::cell_of(from); let mut seen = std::collections::HashSet::new();
+        let mut todo: Vec<_> = (-3..=3).flat_map(|i| (-3..=3).map(move |k| (c.0 + i, c.1 + k))).filter(|c| ok(*c)).collect();
+        while let Some(c) = todo.pop() { if seen.insert(c) { todo.extend([(1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| (c.0 + d.0, c.1 + d.1)).into_iter().filter(|n| !seen.contains(n) && ok(*n))); } }
+        seen
+    }
+    pub fn cell_of(p: Vec3) -> (i32, i32) { ((p.x / 1.5).round() as i32, (p.z / 1.5).round() as i32) }
 
     /// Самая высокая точка деталей
     pub fn top(&self) -> f32 { self.grid.iter().cloned().fold(0.0, f32::max) }

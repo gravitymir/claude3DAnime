@@ -1,5 +1,5 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod act; mod camera; mod cast; mod fx; mod glb; mod gpu; mod hero; mod hud; mod models; mod pace; mod story; mod text; mod world;
+mod act; mod camera; mod cast; mod fx; mod glb; mod gpu; mod hero; mod hud; mod land; mod models; mod pace; mod quest; mod story; mod text; mod wild; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
@@ -16,17 +16,20 @@ const DT: f32 = 1.0 / 120.0;
 const TOOLS: [(KeyCode, &str, Tool); 6] = [(KeyCode::Digit1, "weld", Tool::Weld), (KeyCode::Digit2, "grind", Tool::Grind), (KeyCode::Digit3, "solder", Tool::Solder),
     (KeyCode::Digit4, "jack", Tool::Jack), (KeyCode::Digit5, "meter", Tool::Meter), (KeyCode::Digit6, "ext", Tool::Ext)];
 
-struct Sim { world: World, cast: Cast, cam: Camera, keys: HashSet<KeyCode>, jump: bool, acc: f32,
+/// Плашка внизу и строка вверху
+type Hud = Option<(Option<hud::Caption>, Option<hud::Top>)>;
+
+struct Sim { world: World, cast: Cast, wild: wild::Wild, quest: Option<quest::Quest>, time: f32, cam: Camera, keys: HashSet<KeyCode>, jump: bool, acc: f32,
     story: Option<Story>, board: String, loader: Loader, hands: f32, fresh: bool, signs: bool }
 
 /// Следующую плату читает заранее в отдельном потоке
 #[derive(Default)]
-struct Loader(Option<(String, std::thread::JoinHandle<Result<World, String>>)>);
+struct Loader(Option<(String, std::thread::JoinHandle<Result<World, String>>)>, bool);
 impl Loader {
     fn want(&mut self, name: &str, path: &Path) {
         if self.0.as_ref().is_some_and(|l| l.0 == name) { return; }
-        let path = path.to_path_buf();
-        self.0 = Some((name.into(), std::thread::spawn(move || open_world(&path))));
+        let (path, forest) = (path.to_path_buf(), self.1);
+        self.0 = Some((name.into(), std::thread::spawn(move || open_world(&path, forest))));
     }
     fn take(&mut self, name: &str, path: &Path) -> Result<World, String> {
         self.want(name, path);
@@ -41,7 +44,7 @@ impl Sim {
         let Some(e) = s.step(DT, self.cast.busy(), &self.board) else { return };
         if let Some((name, path)) = e.board.as_deref().filter(|b| *b != self.board).and_then(|b| Some((b, s.board(b)?.clone()))) {
             match self.loader.take(name, &path) {
-                Ok(w) => { self.world = w; self.cast.moved(&self.world); self.fresh = true; }
+                Ok(w) => { self.world = w; self.cast.moved(&self.world); self.wild = wild::Wild::new(&self.world); self.fresh = true; }
                 Err(e) => eprintln!("плата не сменилась: {e}"),
             }
             self.board = name.into();
@@ -50,7 +53,11 @@ impl Sim {
         self.cast.play(&self.world, &e, s.lang);
     }
     /// Надписи для кадра такого размера
-    fn hud(&self) -> Option<(Option<hud::Caption>, hud::Top)> { self.story.as_ref().filter(|_| self.signs).map(|s| (s.caption(), s.top())) }
+    fn hud(&self) -> Hud {
+        if !self.signs { return None; }
+        if let Some(s) = &self.story { return Some((s.caption(), Some(s.top()))); }
+        self.quest.as_ref().map(|q| (q.caption(self.cast.all[0].hero.pos), None))
+    }
     fn on(&self, k: &[KeyCode]) -> bool { k.iter().any(|k| self.keys.contains(k)) }
     /// Продвинуть мир на dt секунд шагами одинаковой длины
     fn advance(&mut self, dt: f32) {
@@ -71,22 +78,37 @@ impl Sim {
             self.cast.auto = self.story.is_some() && self.hands <= 0.0;
             self.tell();
             self.cast.step(&self.world, want, DT);
+            let seen: Vec<_> = self.cast.all.iter().map(|a| wild::Seen { pos: a.hero.pos, foot: a.seat != cast::Seat::Riding, clawd: a.hero.kind == models::Kind::Clawd }).collect();
+            self.wild.step(&self.world, &seen, self.cast.work, DT);
+            if let Some(s) = self.quest.as_mut().and_then(|q| q.step(&mut self.world, &mut self.cast, DT)) { self.cam.show = Some((s, 0.0)); }
+            if me && want.tool.is_none() { self.cam.skip(); }
+            self.time += DT;
             self.cam.shake = self.cast.shake();
         }
     }
     fn switch(&mut self) { self.cast.next(); self.cam.follow(&self.cast.me().hero); }
-    fn live(&self, view: &gpu::View) -> gpu::Live { self.cast.live((self.cam.mode == Mode::Eyes).then_some(self.cast.active), view.cam) }
+    fn live(&self, view: &gpu::View) -> gpu::Live {
+        let mut m = world::Mesh::default(); self.wild.draw(&mut m);
+        let mut l = self.cast.live((self.cam.mode == Mode::Eyes).then_some(self.cast.active), view.cam, m);
+        if let Some(g) = &self.world.land {
+            let swim: Vec<_> = self.cast.all.iter().map(|a| a.hero.pos).filter(|p| p.y < g.water && g.wet(p.x, p.z)).collect();
+            g.waves(&mut l.solid, self.time, &swim, self.quest.as_ref().map_or(1.0, |q| q.flow()));
+            if let Some(q) = &self.quest { l.mood = q.mood(g); q.draw(&self.world, self.cast.all[0].hero.pos, &mut l.solid, &mut l.glow, view.cam); }
+            else { g.sails(&mut l.solid, self.time * 0.9); }
+        }
+        l
+    }
 }
 
 /// Перерисовать надписи, только если они изменились
 #[derive(Default)]
-struct Signs { was: Option<(Option<hud::Caption>, hud::Top)>, size: (u32, u32), pics: [Option<image::RgbaImage>; 2] }
+struct Signs { was: Hud, size: (u32, u32), pics: [Option<image::RgbaImage>; 2] }
 impl Signs {
-    fn update(&mut self, now: Option<(Option<hud::Caption>, hud::Top)>, (w, h): (u32, u32), g: &mut gpu::Gpu) {
+    fn update(&mut self, now: Hud, (w, h): (u32, u32), g: &mut gpu::Gpu) {
         if now == self.was && self.size == (w, h) { return; }
         let same = self.size == (w, h) && now.as_ref().map(|n| &n.0) == self.was.as_ref().map(|n| &n.0);
         if !same { self.pics[1] = now.as_ref().and_then(|n| n.0.as_ref()).map(|c| hud::caption(w, h, c)); }
-        self.pics[0] = now.as_ref().map(|n| hud::top(w, h, &n.1));
+        self.pics[0] = now.as_ref().and_then(|n| n.1.as_ref()).map(|t| hud::top(w, h, t));
         let list: Vec<_> = self.pics.iter().enumerate().filter_map(|(i, p)| p.clone().map(|p| { let y = if i == 0 { 0 } else { h.saturating_sub(p.height()) }; (p, y) })).collect();
         g.signs(&list);
         (self.was, self.size) = (now, (w, h));
@@ -172,7 +194,10 @@ impl ApplicationHandler for App {
                     KeyCode::Space => self.sim.jump = true,
                     KeyCode::KeyV => self.sim.cam.next(&self.sim.cast.me().hero),
                     KeyCode::Tab => self.sim.switch(),
-                    KeyCode::KeyL => if let Some(s) = &mut self.sim.story { s.lang = s.lang.other(); },
+                    KeyCode::KeyL => {
+                        if let Some(s) = &mut self.sim.story { s.lang = s.lang.other(); }
+                        if let Some(q) = &mut self.sim.quest { q.lang = q.lang.other(); }
+                    }
                     KeyCode::KeyH => self.sim.signs = !self.sim.signs,
                     KeyCode::KeyF => self.sim.cast.hop(),
                     KeyCode::F11 => if let Some(s) = &self.screen {
@@ -219,7 +244,7 @@ fn load(board: &Path) -> Result<glb::Glb, String> {
     Ok(g)
 }
 
-fn open_world(board: &Path) -> Result<World, String> { World::new(load(board)?, board.to_string_lossy().contains("boards-kicad")) }
+fn open_world(board: &Path, forest: bool) -> Result<World, String> { World::new(load(board)?, board.to_string_lossy().contains("boards-kicad"), forest) }
 
 /// «w2 shift+w1 space d0.5»: какие клавиши держать и сколько секунд (без числа — нажать и подождать 0,1 с)
 fn play(sim: &mut Sim, script: &str) -> Result<(), String> {
@@ -241,7 +266,7 @@ fn play(sim: &mut Sim, script: &str) -> Result<(), String> {
 fn run() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
     let (mut board, mut shot, mut script, mut size, mut mode, mut bench) = (None, None, String::new(), (1280, 720), Mode::Behind, 0u32);
-    let mut fixed = None;
+    let (mut fixed, mut place, mut start, mut done) = (None, None, None, None);
     let mut backends = wgpu::Backends::VULKAN;
     let (mut tape, mut opts, mut lang, mut missing) = (None, story::Opts::default(), Lang::Ru, None);
     let mut args = std::env::args().skip(1).peekable();
@@ -250,6 +275,9 @@ fn run() -> Result<(), String> {
         match a.as_str() {
             "--story" => tape = Some(args.next_if(|a| a.ends_with(".json")).map_or_else(|| root.join("timeline/out/drain_watcher.json"), PathBuf::from)),
             "--lang" => lang = match val()?.as_str() { "ru" => Lang::Ru, "en" => Lang::En, x => return Err(format!("нет языка «{x}»: ru или en")) },
+            "--place" => place = Some(match val()?.as_str() { "forest" => true, "table" => false, x => return Err(format!("нет места «{x}»: forest или table")) }),
+            "--at" => { let v = val()?; start = Some(v.split_once(',').and_then(|(x, z)| Some((x.parse::<f32>().ok()?, z.parse::<f32>().ok()?))).ok_or("--at X,Z")?); }
+            "--repaired" => { let v = val()?; let (n, s) = v.split_once(':').unwrap_or((&v, "100")); done = Some((n.parse::<usize>().map_err(|_| "--repaired 0…3")?, s.parse::<f32>().map_err(|_| "--repaired N:секунд")?)); }
             "--from" => opts.from = val()?,
             "--to" => opts.to = val()?,
             "--kinds" => opts.kinds = val()?.split(',').map(Into::into).collect(),
@@ -279,13 +307,22 @@ fn run() -> Result<(), String> {
     let name = if board.is_none() { first.as_ref().map(|f| f.0.clone()) } else { None }.unwrap_or_default();
     let board = board.or(first.map(|f| f.1)).unwrap_or_else(|| default_board(&root));
     let t = Instant::now();
-    let world = open_world(&board)?;
+    let forest = place.unwrap_or(story.is_none());                 // ролики по ленте — на столе, игра — на поляне
+    let world = open_world(&board, forest)?;
     println!("{}: {:.0}×{:.0}, загрузка {:.1} с", board.display(), world.max.x - world.min.x, world.max.z - world.min.z, t.elapsed().as_secs_f32());
-    let cast = Cast::new(&world);
+    let mut cast = Cast::new(&world);
+    if let Some((x, z)) = start { cast.all[0].hero.pos = glam::Vec3::new(x, world.floor(x, z, 1.4, f32::MAX), z); }
     let mut cam = Camera::new(Mode::Behind, &cast.me().hero);
     while cam.mode != mode { cam.next(&cast.me().hero); }
-    let mut sim = Sim { world, cast, cam, keys: HashSet::new(), jump: false, acc: 0.0,
-        story, board: name, loader: Loader::default(), hands: 0.0, fresh: false, signs: true };
+    let wild = wild::Wild::new(&world);
+    let mut quest = if story.is_none() { quest::Quest::new(&world, lang) } else { None };
+    if let Some(q) = &quest { println!("задания: {}", q.list()); } else if forest && story.is_none() { println!("заданий нет: на этой плате не нашлось трёх деталей, до которых можно дойти"); }
+    if let (Some(q), Some((n, sec))) = (&mut quest, done) {
+        q.skip(n, sec);
+        cam.show = n.checked_sub(1).and_then(|i| q.show(&world, i)).filter(|s| sec < s.sec).map(|s| (s, sec));
+    }
+    let mut sim = Sim { world, cast, wild, quest, time: 0.0, cam, keys: HashSet::new(), jump: false, acc: 0.0,
+        story, board: name, loader: Loader(None, forest), hands: 0.0, fresh: false, signs: true };
     if sim.story.is_some() { sim.cam.watch(); }
     play(&mut sim, &script)?;
 

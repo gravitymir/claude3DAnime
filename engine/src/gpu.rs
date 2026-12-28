@@ -12,7 +12,11 @@ const NEAR: u32 = 2048;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniforms { vp: Mat4, inv: Mat4, light: Mat4, near: Mat4, cam: [f32; 4], sun: [f32; 4], lamp: [f32; 4], tint: [f32; 4] }
+struct Uniforms { vp: Mat4, inv: Mat4, light: Mat4, near: Mat4, wide: Mat4, cam: [f32; 4], sun: [f32; 4], lamp: [f32; 4], tint: [f32; 4], life: [f32; 4], lamps: [[f32; 4]; 8] }
+
+/// Состояние поляны: до какого расстояния от озера зелено, ночь (0…1), фонари (место и сила)
+pub struct Mood { pub lake: glam::Vec2, pub green: f32, pub night: f32, pub lamps: [[f32; 4]; 8] }
+impl Default for Mood { fn default() -> Mood { Mood { lake: glam::Vec2::ZERO, green: 1e6, night: 0.0, lamps: [[0.0; 4]; 8] } } }
 
 /// Всё, что движется: пересобирается каждый кадр
 #[derive(Default)]
@@ -22,6 +26,7 @@ pub struct Live {
     pub shade: u32,
     pub glow: Mesh,
     pub lamp: (Vec3, Vec3),
+    pub mood: Mood,
 }
 
 /// `focus`, `reach` — вокруг чего и как далеко нужны живые тени (герои)
@@ -46,6 +51,8 @@ pub struct Gpu {
     depth: wgpu::TextureView,
     shadow: wgpu::TextureView,
     near: wgpu::TextureView,
+    /// тени деревьев на всей поляне
+    wide: wgpu::TextureView, forest: bool, p_wide: wgpu::RenderPipeline, far: Mat4,
     /// тень платы уже нарисована: плата стоит на месте, второй раз не нужно
     baked: bool,
     ubuf: wgpu::Buffer,
@@ -85,6 +92,7 @@ impl Gpu {
         let ra = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let shadow = target(&device, (SHADOW, SHADOW), DEPTH, 1, ra | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
 
+        let wide = target(&device, (SHADOW, SHADOW), DEPTH, 1, ra | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
         let near = target(&device, (NEAR, NEAR), DEPTH, 1, ra | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
 
         // раскладки: 0 — общие числа, 1 — текстура, 2 — карта тени
@@ -98,7 +106,7 @@ impl Gpu {
             entry(1, fr, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))]);
         let l_s = layout(&[entry(0, fr, tex_ty(wgpu::TextureSampleType::Depth)),
             entry(1, fr, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
-            entry(2, fr, tex_ty(wgpu::TextureSampleType::Depth))]);
+            entry(2, fr, tex_ty(wgpu::TextureSampleType::Depth)), entry(3, fr, tex_ty(wgpu::TextureSampleType::Depth))]);
 
         let ubuf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: size_of::<Uniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -109,7 +117,7 @@ impl Gpu {
         let bg_u = bind(&l_u, &[ubuf.as_entire_binding()]);
         let cmp = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
             compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() });
-        let bg_sh = bind(&l_s, &[wgpu::BindingResource::TextureView(&shadow), wgpu::BindingResource::Sampler(&cmp), wgpu::BindingResource::TextureView(&near)]);
+        let bg_sh = bind(&l_s, &[wgpu::BindingResource::TextureView(&shadow), wgpu::BindingResource::Sampler(&cmp), wgpu::BindingResource::TextureView(&near), wgpu::BindingResource::TextureView(&wide)]);
 
         let smp = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 8, ..Default::default() });
@@ -140,6 +148,7 @@ impl Gpu {
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
         let p_glow = pipe(&all[..1], "vs", Some("fs_glow"), &[Some(vb(&attrs))], Some(wgpu::BlendState { color: add, alpha: add }), false, Less, SAMPLES);
         let p_shadow = pipe(&all[..1], "vs_shadow", None, &[Some(vb(&attrs[..1]))], None, true, Less, 1);
+        let p_wide = pipe(&all[..1], "vs_wide", None, &[Some(vb(&attrs[..1]))], None, true, Less, 1);
         let p_near = pipe(&all[..1], "vs_near", None, &[Some(vb(&attrs[..1]))], None, true, Less, 1);
         let p_sky = pipe(&all[..1], "vs_sky", Some("fs_sky"), &[], None, false, LessEqual, SAMPLES);
 
@@ -161,7 +170,7 @@ impl Gpu {
         });
 
         let (msaa, depth) = Self::targets(&device, format, size);
-        let mut g = Gpu { device, queue, format, out: size, size, small: None, l_up: l_t, smp, p_up, clock, msaa, depth, shadow, near, baked: false, ubuf, bg_u, bg_sh, texs: vec![], draws: vec![], signs: vec![], p_sign, dyn_v, dyn_i, glow_v, glow_i, p_main, p_blend, p_glow, p_shadow, p_near, p_sky,
+        let mut g = Gpu { device, queue, format, out: size, size, small: None, l_up: l_t, smp, p_up, clock, msaa, depth, shadow, near, wide, forest: false, p_wide, far: Mat4::IDENTITY, baked: false, ubuf, bg_u, bg_sh, texs: vec![], draws: vec![], signs: vec![], p_sign, dyn_v, dyn_i, glow_v, glow_i, p_main, p_blend, p_glow, p_shadow, p_near, p_sky,
             light: Mat4::IDENTITY, sun: [0.0; 4] };
         g.board(world);
         Ok(g)
@@ -183,6 +192,9 @@ impl Gpu {
         let r = (world.max - world.min).length() * 0.5 + 14.0;
         self.light = Mat4::orthographic_rh(-r, r, -r, r, 1.0, r * 4.0) * Mat4::look_at_rh(c + sun * r * 2.0, c, Vec3::Y);
         self.sun = [sun.x, sun.y, sun.z, 2.0 * r / SHADOW as f32];
+        self.forest = world.land.is_some();
+        let r = crate::land::EDGE + 90.0;
+        self.far = Mat4::orthographic_rh(-r, r, -r, r, 1.0, r * 4.0) * Mat4::look_at_rh(c + sun * r * 2.0, c, Vec3::Y);
         self.baked = false;
     }
     fn picture(&self, v: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -233,9 +245,10 @@ impl Gpu {
         let sun = Vec3::new(self.sun[0], self.sun[1], self.sun[2]);
         let r = view.reach;
         let near = Mat4::orthographic_rh(-r, r, -r, r, 1.0, 420.0) * Mat4::look_at_rh(view.focus + sun * 200.0, view.focus, Vec3::Y);
-        self.queue.write_buffer(&self.ubuf, 0, bytemuck::bytes_of(&Uniforms { vp: view.vp, inv: view.vp.inverse(), light: self.light, near,
-            cam: [view.cam.x, view.cam.y, view.cam.z, 1.0], sun: self.sun,
-            lamp: live.lamp.0.extend(0.0).into(), tint: live.lamp.1.extend(if live.lamp.1.length() > 0.01 { 1.0 } else { 0.0 }).into() }));
+        self.queue.write_buffer(&self.ubuf, 0, bytemuck::bytes_of(&Uniforms { vp: view.vp, inv: view.vp.inverse(), light: self.light, near, wide: self.far,
+            cam: [view.cam.x, view.cam.y, view.cam.z, if self.forest { 1.5 } else { 1.0 }], sun: self.sun,
+            lamp: live.lamp.0.extend(0.0).into(), tint: live.lamp.1.extend(if live.lamp.1.length() > 0.01 { 1.0 } else { 0.0 }).into(),
+            life: [live.mood.lake.x, live.mood.lake.y, live.mood.green, live.mood.night], lamps: live.mood.lamps }));
         for (buf, data, usage) in [(&mut self.dyn_v, bytemuck::cast_slice::<_, u8>(&live.solid.v), wgpu::BufferUsages::VERTEX),
                                    (&mut self.dyn_i, bytemuck::cast_slice::<_, u8>(&live.solid.i), wgpu::BufferUsages::INDEX),
                                    (&mut self.glow_v, bytemuck::cast_slice::<_, u8>(&live.glow.v), wgpu::BufferUsages::VERTEX),
@@ -257,6 +270,11 @@ impl Gpu {
                 depth_stencil_attachment: depth(&self.shadow, wgpu::StoreOp::Store), ..Default::default() });
             p.set_pipeline(&self.p_shadow); p.set_bind_group(0, &self.bg_u, &[]);
             for d in self.draws.iter().filter(|d| !d.blend) { draw(&mut p, &d.vb, &d.ib, d.n); }
+            drop(p);
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("тени леса"),
+                depth_stencil_attachment: depth(&self.wide, wgpu::StoreOp::Store), ..Default::default() });
+            p.set_pipeline(&self.p_wide); p.set_bind_group(0, &self.bg_u, &[]);
+            if self.forest { for d in self.draws.iter().filter(|d| !d.blend) { draw(&mut p, &d.vb, &d.ib, d.n); } }
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("тени героев"),

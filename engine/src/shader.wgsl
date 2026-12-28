@@ -3,10 +3,13 @@ struct U {
   inv: mat4x4f,
   light: mat4x4f,  // вся плата: рисуется один раз
   near: mat4x4f,   // вокруг активного героя: каждый кадр
-  cam: vec4f,
+  wide: mat4x4f,   // вся поляна: рисуется один раз
+  cam: vec4f,      // w — во сколько раз дальше дымка
   sun: vec4f,      // xyz — откуда светит, w — размер текселя тени на плате
   lamp: vec4f,     // вспышка инструмента: место
   tint: vec4f,     // и цвет
+  life: vec4f,     // озеро, докуда зелено, ночь
+  lamps: array<vec4f, 8>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(1) @binding(0) var tex: texture_2d<f32>;
@@ -14,6 +17,7 @@ struct U {
 @group(2) @binding(0) var sh: texture_depth_2d;
 @group(2) @binding(1) var shs: sampler_comparison;
 @group(2) @binding(2) var sh_near: texture_depth_2d;
+@group(2) @binding(3) var sh_wide: texture_depth_2d;
 
 struct V {
   @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f,
@@ -31,6 +35,9 @@ struct F {
 @vertex fn vs_shadow(@location(0) pos: vec3f) -> @builtin(position) vec4f {
   return u.light * vec4f(pos, 1.0);
 }
+@vertex fn vs_wide(@location(0) pos: vec3f) -> @builtin(position) vec4f {
+  return u.wide * vec4f(pos, 1.0);
+}
 @vertex fn vs_near(@location(0) pos: vec3f) -> @builtin(position) vec4f {
   return u.near * vec4f(pos, 1.0);
 }
@@ -43,6 +50,11 @@ fn sky(d: vec3f) -> vec3f {
   var c = mix(vec3f(0.42, 0.55, 0.72), vec3f(0.07, 0.17, 0.40), pow(max(up, 0.0), 0.55));
   c = mix(c, vec3f(0.05, 0.08, 0.09), smoothstep(0.0, -0.25, up));
   let s = max(dot(d, u.sun.xyz), 0.0);
+  if (u.life.w > 0.0) {
+    let dark = mix(vec3f(0.035, 0.055, 0.12), vec3f(0.006, 0.011, 0.035), pow(max(up, 0.0), 0.5)) + vec3f(0.75, 0.85, 1.0) * (pow(s, 40.0) * 0.05 + smoothstep(0.9985, 0.9988, s) * 0.9);
+    let day = c + vec3f(1.0, 0.85, 0.6) * (pow(s, 24.0) * 0.18 + pow(s, 900.0) * 6.0) + vec3f(0.5, 0.16, 0.02) * (1.0 - abs(up)) * u.life.w;
+    return mix(day, dark, u.life.w);
+  }
   return c + vec3f(1.0, 0.85, 0.6) * (pow(s, 24.0) * 0.18 + pow(s, 900.0) * 6.0);
 }
 
@@ -60,7 +72,11 @@ fn lit_by(sh: texture_depth_2d, m: mat4x4f, p: vec3f) -> f32 {
 }
 fn shadow(p: vec3f, n: vec3f) -> f32 {
   let q = p + n * u.sun.w * 2.0;
-  return min(lit_by(sh, u.light, q), lit_by(sh_near, u.near, q));
+  let e = abs((u.light * vec4f(q, 1.0)).xy);
+  var s = 1.0;
+  if (max(e.x, e.y) < 0.99) { s = lit_by(sh, u.light, q); }
+  else if (u.cam.w > 1.0) { s = lit_by(sh_wide, u.wide, p + n * 0.5); }
+  return min(s, lit_by(sh_near, u.near, q));
 }
 
 fn tone(x: vec3f) -> vec3f {
@@ -75,7 +91,11 @@ fn tone(x: vec3f) -> vec3f {
   let v = normalize(u.cam.xyz - f.wpos);
   var n = normalize(f.nrm);
   if (dot(n, v) < 0.0 && !front) { n = -n; }
-  if (f.mat.w > 0.5) {                                  // коврик: клетка 10 и 50 единиц
+  if (f.mat.w > 1.5) {                                  // без воды зелень жёлтая; зеленеет от озера
+    let edge = u.life.z + sin(f.wpos.x * 0.11) * 6.0 + cos(f.wpos.z * 0.13) * 6.0;
+    let dry = smoothstep(edge - 22.0, edge, distance(f.wpos.xz, u.life.xy)) * smoothstep(0.0, 0.05, c.g - max(c.r, c.b));
+    c = vec4f(mix(c.rgb, vec3f(1.45, 0.98, 0.36) * dot(c.rgb, vec3f(0.3, 0.6, 0.1)), dry * 0.88), c.a);
+  } else if (f.mat.w > 0.5) {                                  // коврик: клетка 10 и 50 единиц
     let g1 = abs(fract(f.wpos.xz / 10.0 - 0.5) - 0.5) * 10.0;
     let g2 = abs(fract(f.wpos.xz / 50.0 - 0.5) - 0.5) * 50.0;
     let a = 1.0 - smoothstep(vec2f(0.05), vec2f(0.05) + fw * 1.5, g1);
@@ -96,11 +116,12 @@ fn tone(x: vec3f) -> vec3f {
   var lit = 0.0;
   if (nl > 0.0) { lit = shadow(f.wpos, n); }
   let diff = c.rgb * (1.0 - metal);
-  var o = (diff / 3.14159 * 1.6 + min(fr * D * G, vec3f(6.0))) * SUN * nl * lit;
+  var o = (diff / 3.14159 * 1.6 + min(fr * D * G, vec3f(6.0))) * SUN * mix(vec3f(1.0), vec3f(0.07, 0.11, 0.20), u.life.w) * nl * lit;
+  let dim = mix(vec3f(1.0), vec3f(0.20, 0.26, 0.42), u.life.w);
   // рассеянный свет: сверху голубоватый, снизу отсвет стола
-  o += diff * mix(vec3f(0.17, 0.18, 0.18), vec3f(0.32, 0.36, 0.42), n.y * 0.5 + 0.5);
+  o += diff * dim * mix(vec3f(0.17, 0.18, 0.18), vec3f(0.32, 0.36, 0.42), n.y * 0.5 + 0.5);
   let r = reflect(-v, n);
-  let env = mix(sky(r), mix(vec3f(0.12, 0.14, 0.15), vec3f(0.36, 0.43, 0.55), r.y * 0.5 + 0.5), min(rough * 1.6, 1.0));
+  let env = mix(sky(r), dim * mix(vec3f(0.12, 0.14, 0.15), vec3f(0.36, 0.43, 0.55), r.y * 0.5 + 0.5), min(rough * 1.6, 1.0));
   let fe = f0 + (max(vec3f(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
   o += env * fe * mix(1.0, 0.55 + 0.45 * lit, metal);
   o += c.rgb * f.mat.z;
@@ -110,9 +131,16 @@ fn tone(x: vec3f) -> vec3f {
     let s = pow(max(dot(n, normalize(e + v)), 0.0), mix(60.0, 6.0, rough)) * (0.3 + metal);
     o += u.tint.rgb * near * (c.rgb * (1.0 - 0.6 * metal) * max(dot(n, e), 0.0) * 3.0 + s * mix(vec3f(0.5), c.rgb, metal));
   }
+  for (var i = 0; i < 8; i++) {                         // фонари
+    let e = u.lamps[i].xyz - f.wpos; let r2 = dot(e, e);
+    if (u.lamps[i].w > 0.0 && r2 < 3000.0) {
+      let k = u.lamps[i].w * 95.0 / (r2 + 60.0) * (1.0 - r2 / 3000.0);
+      o += diff * vec3f(1.0, 0.62, 0.26) * k * (max(dot(n, normalize(e)), 0.0) * 0.85 + 0.15);
+    }
+  }
   // дымка вдали прячет край стола
   let away = -v;
-  o = mix(o, sky(normalize(vec3f(away.x, max(away.y, 0.0), away.z))), smoothstep(230.0, 390.0, length(f.wpos.xz)));
+  o = mix(o, sky(normalize(vec3f(away.x, max(away.y, 0.0), away.z))), smoothstep(230.0, 390.0, length(f.wpos.xz) / u.cam.w));
   return vec4f(tone(o), c.a);
 }
 
@@ -124,7 +152,13 @@ struct S { @builtin(position) clip: vec4f, @location(0) p: vec2f };
 @fragment fn fs_sky(s: S) -> @location(0) vec4f {
   let q = u.inv * vec4f(s.p, 1.0, 1.0);
   let d = normalize(q.xyz / q.w - u.cam.xyz);
-  return vec4f(tone(sky(vec3f(d.x, max(d.y, 0.0), d.z))), 1.0);
+  var c = sky(vec3f(d.x, max(d.y, 0.0), d.z));
+  if (u.life.w > 0.3 && d.y > 0.02) {                   // звёзды
+    let g = d * 90.0; let id = floor(g);
+    let h = fract(sin(dot(id, vec3f(12.99, 78.23, 37.72))) * 43758.5);
+    c += vec3f(0.9, 0.95, 1.0) * step(0.985, h) * smoothstep(0.28, 0.08, length(fract(g) - 0.5)) * (u.life.w - 0.3) * d.y * 2.0;
+  }
+  return vec4f(tone(c), 1.0);
 }
 
 // сцена, нарисованная мельче экрана: растянуть и вернуть немного резкости

@@ -31,7 +31,7 @@ pub struct Props { packs: Vec<Pack>, idea: Option<f32>, last: String }
 const FLY: f32 = 1.0;
 const SAFE: f32 = 2.0;
 
-fn ease(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
+pub fn ease(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
 
 impl Cast {
     /// Разыграть событие. Реплики — на языке ленты.

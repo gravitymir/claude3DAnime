@@ -1,5 +1,5 @@
 //! Все герои сразу: Клод на плате, осьминожек на облаке, Мозг в кресле. Одним управляет игрок, остальные живут сами.
-use crate::{act::{Order, Props}, fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World, TABLE}};
+use crate::{act::{Order, Props}, fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World}};
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -133,7 +133,7 @@ impl Cast {
                 };
                 m.vel = m.vel.lerp(v, (dt * if a.seat == Seat::Foot { 1.4 } else { 3.5 }).min(1.0));
                 m.pos += m.vel * dt;
-                m.pos.x = m.pos.x.clamp(20.0 - TABLE, TABLE - 20.0); m.pos.z = m.pos.z.clamp(20.0 - TABLE, TABLE - 20.0);
+                let e = w.edge() - 20.0; m.pos.x = m.pos.x.clamp(-e, e); m.pos.z = m.pos.z.clamp(-e, e);
                 let low = w.floor(m.pos.x, m.pos.z, 8.0, f32::MAX) + CLEAR;           // над деталями приподнимается
                 if m.pos.y < low { m.pos.y += (low - m.pos.y) * (dt * 10.0).min(1.0); m.vel.y = m.vel.y.max(0.0); }
                 m.pos.y = m.pos.y.min(110.0);
@@ -294,8 +294,9 @@ impl Cast {
     }
 
     /// `hide` — чьё тело не рисовать (смотрим его глазами)
-    pub fn live(&self, hide: Option<usize>, cam: Vec3) -> Live {
-        let mut l = Live { lamp: self.fx.light(), ..Default::default() };
+    /// `base` — остальное живое, что отбрасывает тень
+    pub fn live(&self, hide: Option<usize>, cam: Vec3, base: Mesh) -> Live {
+        let mut l = Live { lamp: self.fx.light(), solid: base, ..Default::default() };
         self.draw(&mut l.solid, &mut l.glow, hide);
         l.shade = l.solid.i.len() as u32;
         self.fx.draw(&mut l.solid, &mut l.glow, &self.bodies(), cam);
@@ -437,7 +438,7 @@ mod tests {
         for _ in 0..1800 { c.step(&w, Intent::default(), 1.0 / 120.0); octo |= c.all[1].word.1 < TALK; if c.all[0].word.1 == 0.0 { words.push(c.all[0].word.0); } }
         assert!(words.contains(&"OK!") && !octo, "{words:?}");
         // в облачке что-то есть, и потом оно пропадает
-        let n = |c: &Cast| c.live(None, Vec3::new(0.0, 40.0, 90.0)).solid.i.len();
+        let n = |c: &Cast| c.live(None, Vec3::new(0.0, 40.0, 90.0), Mesh::default()).solid.i.len();
         c.fx = Fx::new(); c.all[0].word = ("WOA!", 0.5); let a = n(&c); c.all[0].word.1 = 9.0; assert!(a > n(&c) + 1000);
     }
     #[test]

@@ -1,5 +1,5 @@
 //! Три камеры: за спиной, глазами героя и общий вид платы.
-use crate::{cast::{Actor, Seat}, gpu::View, hero::Hero, world::World};
+use crate::{act::ease, quest::Show, cast::{Actor, Seat}, gpu::View, hero::Hero, world::World};
 use glam::{Mat4, Vec2, Vec3};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -13,12 +13,14 @@ pub struct Camera {
     pub zoom: f32,
     /// тряска от отбойного молотка
     pub shake: Vec3,
-    at: Vec3, lift: f32,
+    /// показ того, что изменилось после починки, и сколько он уже идёт
+    pub show: Option<(Show, f32)>,
+    at: Vec3, lift: f32, near: f32,
 }
 
 impl Camera {
     pub fn new(mode: Mode, h: &Hero) -> Camera {
-        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, at: h.pos, lift: 0.0 }
+        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, show: None, at: h.pos, lift: 0.0, near: 1.0 }
     }
     pub fn turn(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx; 
@@ -56,18 +58,37 @@ impl Camera {
                     let p = self.at - look * dist * k;
                     need = need.max((w.floor(p.x, p.z, 0.8, f32::MAX) + 1.2 - p.y) / k.max(0.35));
                 }
+                // дерево за спиной — подъезжаем ближе
+                if let Some(l) = &w.land {
+                    let k = (3..=24).map(|i| i as f32 / 24.0).find(|k| l.crown(self.at - look * dist * k)).map_or(1.0, |k| (k - 0.06).max(13.0 / dist).min(1.0));
+                    self.near += (k - self.near) * (dt * if k < self.near { 12.0 } else { 3.0 }).min(1.0);
+                }
+                let dist = dist * self.near;
                 self.lift += (need.max(0.0).min(dist) - self.lift) * (dt * 6.0).min(1.0);
                 let mut e = self.at - look * dist + Vec3::Y * self.lift;
                 e.y = e.y.max(w.floor(e.x, e.z, 1.0, f32::MAX) + 1.0);
+                if let Some(l) = w.land.as_ref().filter(|l| l.wet(e.x, e.z)) { e.y = e.y.max(l.water + 2.0); }
                 (e, 50.0)
             }
             Mode::Board => (w.center() - look * (w.max - w.min).length() * 1.7 * self.zoom, 32.0),
         };
         let eye = if self.mode == Mode::Board { eye } else { eye + self.shake };
         let to = match self.mode { Mode::Behind => self.at, Mode::Eyes => eye + look, Mode::Board => w.center() };
-        View { vp: Mat4::perspective_rh(fov.to_radians(), aspect, if self.mode == Mode::Board { 8.0 } else { 0.3 }, 1200.0) * Mat4::look_at_rh(eye, to, Vec3::Y), cam: eye, focus: if self.mode == Mode::Board { w.center() } else { h.pos },
+        let (mut eye, mut to, mut fov) = (eye, to, fov);
+        if let Some((s, t)) = &mut self.show {
+            *t += dt;
+            let k = ease(*t / 1.1) * ease((s.sec - *t) / 1.1);
+            // по дороге поднимаемся, чтобы не лететь сквозь деревья
+            let hop = Vec3::Y * 30.0 * (k * (1.0 - k) * 4.0);
+            (eye, to, fov) = (eye.lerp(s.eye, k) + hop, to.lerp(s.to, k), fov + (46.0 - fov) * k);
+            eye.y = eye.y.max(w.height(eye.x, eye.z) + 2.0);
+            if *t >= s.sec { self.show = None; }
+        }
+        View { vp: Mat4::perspective_rh(fov.to_radians(), aspect, if self.mode == Mode::Board { 8.0 } else { 0.3 }, 2400.0) * Mat4::look_at_rh(eye, to, Vec3::Y), cam: eye, focus: if self.mode == Mode::Board { w.center() } else { h.pos },
             reach: if self.mode == Mode::Board { (w.max - w.min).length() * 0.5 + 45.0 } else { 70.0 } }
     }
+    /// Игрок пошёл дальше — досматривать не обязательно
+    pub fn skip(&mut self) { if let Some((s, t)) = &mut self.show { if *t > 2.0 { s.sec = s.sec.min(*t + 1.1); } } }
     /// Встать сразу на место, без плавного подъезда (для снимков)
-    pub fn settle(&mut self, w: &World, h: &Actor) { for _ in 0..120 { self.view(w, h, 1.0, 0.1); } }
+    pub fn settle(&mut self, w: &World, h: &Actor) { let s = self.show.take(); for _ in 0..120 { self.view(w, h, 1.0, 0.1); } self.show = s; }
 }
