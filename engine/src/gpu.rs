@@ -53,6 +53,7 @@ pub struct Gpu {
     bg_sh: wgpu::BindGroup,
     texs: Vec<wgpu::BindGroup>,
     draws: Vec<Draw>,
+    signs: Vec<(wgpu::BindGroup, [u32; 4])>, p_sign: wgpu::RenderPipeline,
     dyn_v: wgpu::Buffer, dyn_i: wgpu::Buffer, glow_v: wgpu::Buffer, glow_i: wgpu::Buffer,
     p_main: wgpu::RenderPipeline, p_blend: wgpu::RenderPipeline, p_glow: wgpu::RenderPipeline, p_shadow: wgpu::RenderPipeline, p_near: wgpu::RenderPipeline, p_sky: wgpu::RenderPipeline,
     light: Mat4, sun: [f32; 4],
@@ -112,17 +113,6 @@ impl Gpu {
 
         let smp = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 8, ..Default::default() });
-        // текстура 0 — белая точка для сеток без картинки
-        let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
-        let texs = std::iter::once(&white).chain(&world.images).map(|im| {
-            let v = upload(&device, &queue, im);
-            bind(&l_t, &[wgpu::BindingResource::TextureView(&v), wgpu::BindingResource::Sampler(&smp)])
-        }).collect();
-        let buf = |data: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: data, usage });
-        let mut draws: Vec<Draw> = world.batches.iter().map(|b| Draw {
-            vb: buf(bytemuck::cast_slice(&b.mesh.v), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&b.mesh.i), wgpu::BufferUsages::INDEX),
-            n: b.mesh.i.len() as u32, tex: b.image.map_or(0, |i| i + 1), blend: b.blend }).collect();
-        draws.sort_by_key(|d| d.blend);
         let dynb = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 1 << 16, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let (dyn_v, dyn_i) = (dynb(wgpu::BufferUsages::VERTEX), dynb(wgpu::BufferUsages::INDEX));
         let (glow_v, glow_i) = (dynb(wgpu::BufferUsages::VERTEX), dynb(wgpu::BufferUsages::INDEX));
@@ -153,14 +143,16 @@ impl Gpu {
         let p_near = pipe(&all[..1], "vs_near", None, &[Some(vb(&attrs[..1]))], None, true, Less, 1);
         let p_sky = pipe(&all[..1], "vs_sky", Some("fs_sky"), &[], None, false, LessEqual, SAMPLES);
 
-        let p_up = {
+        let flat = |fs: &str, blend| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l_t)], immediate_size: 0 });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some("растянуть"), layout: Some(&layout),
                 vertex: wgpu::VertexState { module: &sm, entry_point: Some("vs_sky"), compilation_options: Default::default(), buffers: &[] },
                 primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState { module: &sm, entry_point: Some("fs_up"), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+                fragment: Some(wgpu::FragmentState { module: &sm, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })] }),
                 multiview_mask: None, cache: None })
         };
+        let p_up = flat("fs_up", None);
+        let p_sign = flat("fs_sign", Some(wgpu::BlendState::ALPHA_BLENDING));
         let clock = device.features().contains(wgpu::Features::TIMESTAMP_QUERY).then(|| {
             let b = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage, mapped_at_creation: false });
             Clock { set: device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 2 }),
@@ -168,14 +160,45 @@ impl Gpu {
                 ready: Arc::new(AtomicBool::new(false)), busy: false, period: queue.get_timestamp_period() }
         });
 
+        let (msaa, depth) = Self::targets(&device, format, size);
+        let mut g = Gpu { device, queue, format, out: size, size, small: None, l_up: l_t, smp, p_up, clock, msaa, depth, shadow, near, baked: false, ubuf, bg_u, bg_sh, texs: vec![], draws: vec![], signs: vec![], p_sign, dyn_v, dyn_i, glow_v, glow_i, p_main, p_blend, p_glow, p_shadow, p_near, p_sky,
+            light: Mat4::IDENTITY, sun: [0.0; 4] };
+        g.board(world);
+        Ok(g)
+    }
+
+    /// Поставить другую плату: сетки, картинки, солнце; тень нарисуется заново
+    pub fn board(&mut self, world: &World) {
+        // текстура 0 — белая точка для сеток без картинки
+        let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
+        self.texs = std::iter::once(&white).chain(&world.images).map(|im| { let v = upload(&self.device, &self.queue, im); self.picture(&v) }).collect();
+        let buf = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: data, usage });
+        self.draws = world.batches.iter().map(|b| Draw {
+            vb: buf(bytemuck::cast_slice(&b.mesh.v), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&b.mesh.i), wgpu::BufferUsages::INDEX),
+            n: b.mesh.i.len() as u32, tex: b.image.map_or(0, |i| i + 1), blend: b.blend }).collect();
+        self.draws.sort_by_key(|d| d.blend);
         // солнце накрывает тенью всю плату с запасом
         let sun = Vec3::new(0.55, 0.95, 0.42).normalize();
         let c = world.center();
         let r = (world.max - world.min).length() * 0.5 + 14.0;
-        let light = Mat4::orthographic_rh(-r, r, -r, r, 1.0, r * 4.0) * Mat4::look_at_rh(c + sun * r * 2.0, c, Vec3::Y);
-        let (msaa, depth) = Self::targets(&device, format, size);
-        Ok(Gpu { device, queue, format, out: size, size, small: None, l_up: l_t, smp, p_up, clock, msaa, depth, shadow, near, baked: false, ubuf, bg_u, bg_sh, texs, draws, dyn_v, dyn_i, glow_v, glow_i, p_main, p_blend, p_glow, p_shadow, p_near, p_sky,
-            light, sun: [sun.x, sun.y, sun.z, 2.0 * r / SHADOW as f32] })
+        self.light = Mat4::orthographic_rh(-r, r, -r, r, 1.0, r * 4.0) * Mat4::look_at_rh(c + sun * r * 2.0, c, Vec3::Y);
+        self.sun = [sun.x, sun.y, sun.z, 2.0 * r / SHADOW as f32];
+        self.baked = false;
+    }
+    fn picture(&self, v: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.l_up, entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(v) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smp) }] })
+    }
+    /// Надписи поверх кадра, точка в точку: картинка и отступ сверху
+    pub fn signs(&mut self, list: &[(image::RgbaImage, u32)]) {
+        self.signs = list.iter().map(|(im, y)| {
+            let (w, h) = im.dimensions();
+            let t = self.device.create_texture_with_data(&self.queue, &wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None }, wgpu::util::TextureDataOrder::LayerMajor, im);
+            (self.picture(&t.create_view(&Default::default())), [0, *y, w, h])
+        }).collect();
     }
 
     fn targets(d: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> (wgpu::TextureView, wgpu::TextureView) {
@@ -190,9 +213,7 @@ impl Gpu {
         if size != self.size { self.size = size; (self.msaa, self.depth) = Self::targets(&self.device, self.format, size); }
         self.small = (size != out).then(|| {
             let v = target(&self.device, size, self.format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
-            let g = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.l_up, entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&v) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smp) }] });
+            let g = self.picture(&v);
             (v, g)
         });
     }
@@ -264,6 +285,17 @@ impl Gpu {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], timestamp_writes: stamp(None, Some(1)), ..Default::default() });
             p.set_pipeline(&self.p_up); p.set_bind_group(0, g, &[]); p.draw(0..3, 0..1);
+        }
+        if !self.signs.is_empty() {
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("надписи"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })], ..Default::default() });
+            p.set_pipeline(&self.p_sign);
+            for (g, [x, y, w, h]) in &self.signs {
+                if x + w > self.out.0 || y + h > self.out.1 { continue; }       // окно уже другого размера
+                p.set_viewport(*x as f32, *y as f32, *w as f32, *h as f32, 0.0, 1.0); p.set_scissor_rect(*x, *y, *w, *h);
+                p.set_bind_group(0, g, &[]); p.draw(0..3, 0..1);
+            }
         }
         if let Some(c) = &clock { enc.resolve_query_set(&c.set, 0..2, &c.raw, 0); enc.copy_buffer_to_buffer(&c.raw, 0, &c.read, 0, 16); }
         self.queue.submit([enc.finish()]);

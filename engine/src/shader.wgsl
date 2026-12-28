@@ -147,3 +147,8 @@ struct S { @builtin(position) clip: vec4f, @location(0) p: vec2f };
   let k = max(1.0 - dot(f.uv, f.uv), 0.0);
   return vec4f(f.col.rgb * k * k, 0.0);
 }
+
+// надпись поверх кадра
+@fragment fn fs_sign(s: S) -> @location(0) vec4f {
+  return textureSampleLevel(small, small_s, vec2f(s.p.x * 0.5 + 0.5, 0.5 - s.p.y * 0.5), 0.0);
+}

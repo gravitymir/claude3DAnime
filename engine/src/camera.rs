@@ -24,6 +24,8 @@ impl Camera {
         self.yaw -= dx; 
         self.pitch = (self.pitch + dy).clamp(if self.mode == Mode::Eyes { -1.3 } else { 0.06 }, 1.4);
     }
+    /// Для ленты: повыше и подальше, чтобы детали не закрывали Клода
+    pub fn watch(&mut self) { if self.mode == Mode::Behind { self.pitch = 0.78; self.dist = 40.0; } if self.mode == Mode::Board { self.zoom = 1.1; } }
     pub fn wheel(&mut self, k: f32) {
         if self.mode == Mode::Board { self.zoom = (self.zoom * 0.9f32.powf(k)).clamp(0.25, 1.8); }
         else { self.dist = (self.dist * 0.9f32.powf(k)).clamp(12.0, 90.0); }

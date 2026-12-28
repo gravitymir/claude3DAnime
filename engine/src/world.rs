@@ -55,6 +55,8 @@ pub struct World {
     pub max: Vec3,
     /// Высота стола под платой
     pub table: f32,
+    /// Детали по именам («U4»): нижний и верхний угол
+    pub parts: BTreeMap<String, (Vec3, Vec3)>,
     grid: Vec<f32>, nx: usize, nz: usize, org: Vec2,
 }
 
@@ -82,6 +84,7 @@ impl World {
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
         let mut low = 0.0f32;
         let mut tris: Vec<[Vec3; 3]> = vec![];
+        let mut parts: BTreeMap<String, (Vec3, Vec3)> = BTreeMap::new();
         // крышка каждой детали: по её цвету решаем, светлая надпись или тёмная
         let mut lid: BTreeMap<&str, (f32, [f32; 4])> = BTreeMap::new();
         for p in &g.parts {
@@ -105,6 +108,10 @@ impl World {
                 mesh.i.extend(p.idx.iter().map(|i| i + o));
                 continue;
             }
+            if crate::story::part_in(&p.node).next() == Some(p.node.as_str()) {
+                let e = parts.entry(p.node.clone()).or_insert((Vec3::MAX, Vec3::MIN));
+                for v in &p.pos { e.0 = e.0.min(*v * SCALE); e.1 = e.1.max(*v * SCALE); }
+            }
             let mesh = groups.entry((m.blend, m.image)).or_default();
             let o = mesh.v.len() as u32;
             let glow = m.emissive.iter().cloned().fold(0.0, f32::max);
@@ -121,7 +128,7 @@ impl World {
         }
         if min.x > max.x { return Err("в файле нет платы (узла board)".into()); }
         let table = low - 0.05;
-        let mut w = World { batches: vec![], images: g.images, min, max, table, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
+        let mut w = World { batches: vec![], images: g.images, min, max, table, parts, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
         w.rasterize(&tris);
         // стол — большой коврик, рисунок сетки делает шейдер
         let t = groups.entry((false, None)).or_default();
@@ -187,6 +194,27 @@ impl World {
             if dx * dx + dz * dz <= r * r { f(self.height(x + dx, z + dz)); }
         }}
     }
+    /// Где встать, чтобы дотянуться инструментом до детали: свободное место у края, поближе к `from`
+    pub fn beside(&self, part: &str, from: Vec3, reach: f32) -> Option<(Vec3, Vec3)> {
+        let (lo, hi) = self.parts.get(part)?;
+        let c = ((*lo + *hi) * 0.5).with_y(hi.y);
+        if hi.y < 0.0 { return None; }                       // стоит с изнанки
+        let half = (*hi - *lo) * 0.5;
+        for step in 0..14 {
+            let mut best: Option<Vec3> = None;
+            for k in 0..24 {
+                let (s, q) = (k as f32 * std::f32::consts::TAU / 24.0).sin_cos();
+                let edge = (half.x / s.abs().max(1e-3)).min(half.z / q.abs().max(1e-3));
+                let r = (edge + 3.4).max(reach) + step as f32 * 0.8;
+                let p = Vec3::new(c.x + s * r, 0.0, c.z + q * r);
+                if self.height(p.x, p.z) < -0.5 || self.wall(p.x, p.z, 2.7, 0.9) { continue; }
+                if best.is_none_or(|b| p.distance(from) < b.distance(from)) { best = Some(p); }
+            }
+            if let Some(b) = best { return Some((b, c)); }
+        }
+        None
+    }
+
     /// Самая высокая точка деталей
     pub fn top(&self) -> f32 { self.grid.iter().cloned().fold(0.0, f32::max) }
     pub fn center(&self) -> Vec3 { (self.min + self.max) * 0.5 }

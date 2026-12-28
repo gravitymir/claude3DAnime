@@ -1,5 +1,5 @@
 //! Все герои сразу: Клод на плате, осьминожек на облаке, Мозг в кресле. Одним управляет игрок, остальные живут сами.
-use crate::{fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World, TABLE}};
+use crate::{act::{Order, Props}, fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World, TABLE}};
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -23,15 +23,19 @@ pub struct Actor {
     shy: (f32, Vec3),            // отшатывается от дыма или пены: сколько ещё и куда
     shock: f32,                  // машет руками
     word: (&'static str, f32),   // реплика и сколько она уже висит
+    /// поручение по ленте и сколько раз подпрыгнуть от радости
+    pub order: Option<Order>, pub cheer: u32,
 }
 
 const TALK: f32 = 1.3;           // столько висит реплика
 const QUIET: f32 = 3.0;          // и столько потом молчит
 
-pub struct Cast { pub all: Vec<Actor>, pub active: usize, pub fx: Fx, pub work: Option<Work>, prank: f32, probe: (Vec3, f32), t: f32, high: f32, rng: u32 }
+pub struct Cast { pub all: Vec<Actor>, pub active: usize, pub fx: Fx, pub work: Option<Work>, prank: f32, probe: (Vec3, f32), t: f32, high: f32, rng: u32,
+    /// никем не управляют: все живут сами (лента)
+    pub auto: bool, pub props: Props }
 
 /// Табличка в точке `p` лицом к камере
-fn facing(p: Vec3, cam: Vec3) -> Mat4 {
+pub fn facing(p: Vec3, cam: Vec3) -> Mat4 {
     let z = (cam - p).normalize_or(Vec3::Z); let x = Vec3::Y.cross(z).normalize_or(Vec3::X);
     Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), p.extend(1.0))
 }
@@ -39,7 +43,7 @@ fn turn(from: f32, to: f32, k: f32) -> f32 { from + ((to - from + PI).rem_euclid
 
 impl Actor {
     /// Сказать; `now` — важное, перебивает. Осьминожек, как и в мультике, молчит.
-    fn say(&mut self, word: &'static str, now: bool) {
+    pub fn say(&mut self, word: &'static str, now: bool) {
         if self.hero.kind != Kind::Octo && (now || self.word.1 > TALK + QUIET) { self.word = (word, 0.0); }
     }
 }
@@ -47,20 +51,22 @@ impl Actor {
 impl Cast {
     pub fn new(w: &World) -> Cast {
         let start = Hero::spot(w);
-        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0) };
+        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0 };
         let high = w.top() + 8.0;
         let fly = |kind, orbit: f32, spin, wide| {
             let mut m = Mount { pos: Vec3::ZERO, yaw: 0.0, vel: Vec3::ZERO, orbit, spin, wide, stick: Vec2::ZERO, phase: orbit * 2.0 };
             m.pos = m.wish(w, high);
             let c = w.center(); m.yaw = (c.x - m.pos.x).atan2(c.z - m.pos.z);
-            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0) }
+            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0 }
         };
-        Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3 }
+        Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3, auto: false, props: Props::default() }
     }
     pub fn me(&self) -> &Actor { &self.all[self.active] }
     pub fn next(&mut self) { self.active = (self.active + 1) % self.all.len(); }
 
-    fn rand(&mut self) -> f32 {
+    /// Высота полёта над этой платой
+    pub fn settle(&mut self, w: &World) { self.high = w.top() + 8.0; }
+    pub fn rand(&mut self) -> f32 {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 17; self.rng ^= self.rng << 5;
         (self.rng >> 8) as f32 / (1u32 << 24) as f32
     }
@@ -85,7 +91,7 @@ impl Cast {
     pub fn step(&mut self, w: &World, want: Intent, dt: f32) {
         self.t += dt;
         for i in 0..self.all.len() {
-            let mine = i == self.active;
+            let mine = i == self.active && !self.auto;
             let (r1, r2) = (self.rand(), self.rand());
             let (t, high) = (self.t, self.high);
             let near = (0..self.all.len()).filter(|&k| k != i).filter_map(|k| self.all[k].mount.as_ref().map(|m| m.pos)).collect::<Vec<_>>();
@@ -157,6 +163,7 @@ impl Cast {
                     }
                     _ => {}
                 }
+                if a.cheer > 0 && a.seat == Seat::Riding { a.cheer = 0; m.vel.y += 26.0; }      // на облаке — подскок вместе с ним
                 if a.seat == Seat::Riding {
                     let look = if mine { Vec2::ZERO } else { Vec2::new((t * 0.7 + m.phase).sin() * 0.8, -0.8) };     // разглядывает плату
                     a.hero.ride(seat, m.yaw, look, dt);
@@ -174,6 +181,19 @@ impl Cast {
                 let d = (f - a.hero.pos).with_y(0.0);
                 if fire.is_some() && d.length() > 12.0 { let d = d.normalize(); Intent { dir: Vec2::new(d.x, d.z), run: true, jump: r1 > 0.985, high: true, ..Default::default() } }
                 else { a.hero.face = turn(a.hero.face, d.x.atan2(d.z), dt * 9.0); Intent { tool: Some(Tool::Ext), ..Default::default() } }
+            } else if let Some(o) = &mut a.order {
+                a.job = None; a.walk = (t + 0.4, Vec2::ZERO);
+                if let Some((dir, jump)) = o.way(a.hero.pos, dt) { Intent { dir, run: true, jump, high: true, ..Default::default() } }
+                else {
+                    let d = o.face - a.hero.pos;
+                    a.hero.face = turn(a.hero.face, d.x.atan2(d.z), dt * 12.0);
+                    o.left -= dt; let tool = o.tool;
+                    if o.left <= 0.0 { a.order = None; }
+                    Intent { tool, ..Default::default() }
+                }
+            } else if a.cheer > 0 {
+                a.job = None; a.walk = (t + 0.4, Vec2::ZERO);
+                let jump = a.hero.grounded(); if jump && r1 < 0.12 { a.cheer -= 1; Intent { jump: true, ..Default::default() } } else { Intent::default() }
             } else {
                 if t > a.walk.0 {
                     // Клод без дела иногда берётся за инструмент
@@ -187,6 +207,7 @@ impl Cast {
             a.hero.step(w, go, dt);
         }
         self.apart(w);
+        self.step_props(dt);
         self.work = self.all.iter().enumerate().filter(|(_, a)| a.hero.kind == Kind::Clawd)
             .find_map(|(who, a)| a.hero.contact(w).map(|(tool, at, dir)| Work { tool, at, dir, who, aim: None }));
         if let Some(mut k) = self.work {
@@ -209,7 +230,7 @@ impl Cast {
             if now == 0 && self.rand() < 0.5 { self.prank = self.t + 2.0; }
         }
         for (i, d, fume) in std::mem::take(&mut self.fx.hits) {
-            let mine = i == self.active; let a = &mut self.all[i];
+            let mine = i == self.active && !self.auto; let a = &mut self.all[i];
             a.shock = 0.9; a.say(if fume { "KHE!" } else { "WOA!" }, false);
             if mine || a.shy.0 > 0.0 { continue; }
             let d = d.with_y(0.0).normalize_or(Vec3::X);
@@ -278,6 +299,7 @@ impl Cast {
         self.draw(&mut l.solid, &mut l.glow, hide);
         l.shade = l.solid.i.len() as u32;
         self.fx.draw(&mut l.solid, &mut l.glow, &self.bodies(), cam);
+        self.draw_props(&mut l.solid, &mut l.glow, cam);
         // показание — табличкой к зрителю: над Клодом, а его глазами — над щупами
         if let Some(k) = self.work.filter(|k| k.tool == Tool::Meter) {
             let h = &self.all[k.who].hero;
