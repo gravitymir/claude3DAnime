@@ -25,7 +25,12 @@ pub struct Actor {
     word: (&'static str, f32),   // реплика и сколько она уже висит
     /// поручение по ленте и сколько раз подпрыгнуть от радости
     pub order: Option<Order>, pub cheer: u32,
+    /// перепрыгивает на свободное место: доля пути, откуда, куда; и сколько уже стоит в тесноте
+    pub leap: Option<(f32, Vec3, Vec3)>, cramped: f32,
+    /// подлетел к Клоду в кадр: сколько ещё побудет; и сколько прошло с прошлого раза
+    visit: f32, away: f32,
 }
+const VISIT: f32 = 6.0;
 
 const TALK: f32 = 1.3;           // столько висит реплика
 const QUIET: f32 = 3.0;          // и столько потом молчит
@@ -51,18 +56,37 @@ impl Actor {
 impl Cast {
     pub fn new(w: &World) -> Cast {
         let start = Hero::spot(w);
-        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0 };
+        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0, leap: None, cramped: 0.0, visit: 0.0, away: 0.0 };
         let high = w.top() + 8.0;
         let fly = |kind, orbit: f32, spin, wide| {
             let mut m = Mount { pos: Vec3::ZERO, yaw: 0.0, vel: Vec3::ZERO, orbit, spin, wide, stick: Vec2::ZERO, phase: orbit * 2.0 };
             m.pos = m.wish(w, high);
             let c = w.center(); m.yaw = (c.x - m.pos.x).atan2(c.z - m.pos.z);
-            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0 }
+            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0, leap: None, cramped: 0.0, visit: 0.0, away: if kind == Kind::Octo { 12.0 } else { 4.0 } }
         };
         Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3, auto: false, props: Props::default(), guests: Guests::new() }
     }
     pub fn me(&self) -> &Actor { &self.all[self.active] }
     pub fn next(&mut self) { self.active = (self.active + 1) % self.all.len(); }
+
+    /// Позвать летающего героя к Клоду, в кадр; только что улетел — не зовём
+    pub fn invite(&mut self, i: usize) { let a = &mut self.all[i]; if a.visit <= 0.0 && a.away > 9.0 { a.visit = VISIT; a.away = 0.0; } }
+    /// Место рядом с Клодом, где гостя видно: осьминожку слева, Мозгу справа; и куда оттуда смотреть
+    fn beside(&self, i: usize) -> (Vec3, Vec3) {
+        let (s, c) = self.guests.yaw.sin_cos(); let me = self.all[0].hero.pos;
+        let (ahead, right) = (Vec3::new(s, 0.0, c), Vec3::new(-c, 0.0, s));
+        (me + ahead * 4.0 + right * if i == 1 { -20.0 } else { 20.0 } + Vec3::Y * 5.0, me - ahead * 14.0)
+    }
+
+    /// Насколько `p` заслоняет камере Клода (0 — в стороне) и где от взгляда: справа — плюс
+    fn blocks(&self, p: Vec3) -> (f32, f32) {
+        const GAP: f32 = 24.0;
+        let (s, c) = self.guests.yaw.sin_cos(); let d = p - self.all[0].hero.pos;
+        let eye = Vec3::new(-s * 28.0, 32.0, -c * 28.0);
+        let k = (d.dot(eye) / eye.length_squared()).clamp(0.0, 1.3);
+        let right = -d.x * c + d.z * s;
+        (if k > 0.15 { (GAP - d.distance(eye * k)).max(0.0) } else { 0.0 }, right)
+    }
 
     /// Высота полёта над этой платой
     pub fn settle(&mut self, w: &World) { self.high = w.top() + 8.0; }
@@ -96,6 +120,7 @@ impl Cast {
             let (r1, r2) = (self.rand(), self.rand());
             let (t, high) = (self.t, self.high);
             let near = (0..self.all.len()).filter(|&k| k != i).filter_map(|k| self.all[k].mount.as_ref().map(|m| m.pos)).collect::<Vec<_>>();
+            let spot = self.beside(i); let block = self.blocks(self.all[i].hero.pos); let right = Vec3::new(-self.guests.yaw.cos(), 0.0, self.guests.yaw.sin());
             let work = self.work.filter(|k| k.who != i);
             let fire = self.fx.fire(self.all[i].hero.pos).filter(|f| f.distance(self.all[i].hero.pos) < 70.0);
             let prank = (t < self.prank).then(|| self.nearest(i)).flatten();
@@ -113,6 +138,17 @@ impl Cast {
             if dodge.is_some() && a.shy.0 <= 0.0 { a.say("WOA!", false); }
             a.hero.squint = arc; a.hero.scared = dodge.is_some() || a.shock > 0.0;
             a.idle = if mine { 0.0 } else { a.idle + dt };
+            if a.visit > 0.0 { a.visit -= dt; } else { a.away += dt; }
+            // давно не показывался — заглядывает сам
+            if self.auto && a.away > 26.0 && a.mount.is_some() { a.visit = VISIT; a.away = 0.0; }
+            let visit = self.auto && a.visit > 0.0;
+            if let Some((k, from, to)) = a.leap {
+                let k = k + dt / 0.6;
+                let e = k.min(1.0); let d = to - from;
+                a.hero.fly(from.lerp(to, e) + Vec3::Y * (4.0 * e * (1.0 - e) * (7.0 + d.length() * 0.15)), turn(a.hero.face, d.x.atan2(d.z), dt * 10.0), dt);
+                a.leap = if k >= 1.0 { a.hero.land(); None } else { Some((k, from, to)) };
+                continue;
+            }
             if let Some(m) = &mut a.mount {
                 // своё облако ждёт недолго: брошенный на плате герой сам зовёт его и улетает
                 if a.seat == Seat::Foot && a.idle > 6.0 { a.seat = Seat::Calling; }
@@ -121,9 +157,12 @@ impl Cast {
                         + Vec3::Y * (want.up as i32 - want.crouch as i32) as f32 * 18.0,
                     Seat::Riding => {
                         m.orbit += m.spin * dt;
-                        let mut p = m.wish(w, high);
+                        let mut p = if visit { spot.0 } else { m.wish(w, high) };
                         for q in &near { let d = m.pos - *q; let l = d.length(); if l < 30.0 { p += d / l.max(0.1) * (30.0 - l); } }     // разлетаются
-                        let v = ((p - m.pos) * 1.6).clamp_length_max(30.0);
+                        let v = ((p - m.pos) * 1.6).clamp_length_max(if visit { 55.0 } else { 30.0 });
+                        // не лезет между камерой и Клодом
+                        let side = if visit { i as i32 != 1 } else { block.1 > 0.0 };
+                        let v = if self.auto && i != 0 { v + right * if side { 7.0 } else { -7.0 } * block.0 } else { v };
                         dodge.map_or(v, |s| s * 42.0 + Vec3::Y * 14.0)
                     }
                     Seat::Foot => Vec3::ZERO,
@@ -141,7 +180,7 @@ impl Cast {
                 // куда смотрит: ведёт игрок — по ходу, сам — на плату, без седока — на своего героя
                 let face = match a.seat {
                     Seat::Riding if mine => (want.dir.length() > 0.1).then(|| want.dir.x.atan2(want.dir.y)),
-                    Seat::Riding => { let c = if let (true, Some(d)) = (arc, off) { d } else { w.center() - m.pos }; Some(c.x.atan2(c.z)) }
+                    Seat::Riding => { let c = if let (true, Some(d)) = (arc, off) { d } else if visit { spot.1 - m.pos } else { w.center() - m.pos }; Some(c.x.atan2(c.z)) }
                     _ => { let c = a.hero.pos - m.pos; Some(c.x.atan2(c.z)) }
                 };
                 if let Some(f) = face { m.yaw = turn(m.yaw, f, dt * 3.5); }
@@ -171,6 +210,13 @@ impl Cast {
                     continue;
                 }
             }
+            // застрял между деталями или скрылся за высокой — без дела там не стоит, выбирается прыжком
+            let back = Vec3::new(-self.guests.yaw.sin(), 0.0, -self.guests.yaw.cos());
+            let bad = !mine && self.auto && i == 0 && a.order.is_none() && a.job.is_none() && a.hero.grounded() && (w.tight(a.hero.pos) || w.hidden(a.hero.pos, back));
+            a.cramped = if bad { a.cramped + dt } else { 0.0 };
+            if a.cramped > 0.5 { a.cramped = 0.0; a.leap = w.open(a.hero.pos, back).or_else(|| w.free(a.hero.pos)).filter(|to| to.distance(a.hero.pos) > 1.5).map(|to| (0.0, a.hero.pos, to)); }
+            let mail = self.auto && i == 0 && self.props.mail.is_some();
+            a.hero.reads = false;
             // пешком
             let go = if mine { a.job = None; want }
             else if let Some(s) = dodge { Intent { dir: Vec2::new(s.x, s.z), run: true, ..Default::default() } }
@@ -192,6 +238,12 @@ impl Cast {
                     if o.left <= 0.0 { a.order = None; }
                     Intent { tool, ..Default::default() }
                 }
+            } else if mail {
+                // письмо читает лицом к зрителю
+                a.job = None; a.walk = (t + 0.4, Vec2::ZERO);
+                a.hero.reads = self.props.mail.as_ref().is_some_and(|m| m.open());
+                a.hero.face = turn(a.hero.face, self.guests.yaw + PI + 0.35 + (t * 0.8).sin() * 0.12, dt * 7.0);
+                Intent::default()
             } else if a.cheer > 0 {
                 a.job = None; a.walk = (t + 0.4, Vec2::ZERO);
                 let jump = a.hero.grounded(); if jump && r1 < 0.12 { a.cheer -= 1; Intent { jump: true, ..Default::default() } } else { Intent::default() }
@@ -370,6 +422,18 @@ mod tests {
         c.hop(); go(&mut c, &w, 6.0, Intent::default());
         assert_eq!(c.me().seat, Seat::Riding);
         let a = c.me(); assert!((a.hero.pos - a.mount.as_ref().unwrap().pos).length() < 2.0);
+    }
+    #[test]
+    fn flyers_keep_out_of_the_shot() {
+        let w = world(); let mut c = Cast::new(&w); c.auto = true;
+        let (mut bad, n) = (0, 120 * 180);
+        for i in 0..n {
+            c.guests.yaw = PI + (i as f32 / 120.0 * 0.14).sin() * 0.6;
+            if i % 900 == 0 { c.invite(1 + i / 900 % 2); }
+            c.step(&w, Intent::default(), 1.0 / 120.0);
+            bad += (1..3).filter(|&k| c.blocks(c.all[k].hero.pos).0 > 12.0).count();
+        }
+        assert!(bad * 100 < n, "{bad} из {n}");
     }
     #[test]
     fn left_alone_it_flies_away_by_itself() {

@@ -77,6 +77,7 @@ impl Sim {
             let me = want.dir.length() > 0.1 || want.jump || want.crouch || want.up || want.tool.is_some();
             self.hands = if me { 4.0 } else { self.hands - DT };
             self.cast.auto = self.story.is_some() && self.hands <= 0.0;
+            if self.cast.auto { self.cam.sway(self.time, DT); }
             self.cast.guests.yaw = self.cam.yaw;
             self.cast.guests.lang = self.story.as_ref().map(|s| s.lang).or(self.quest.as_ref().map(|q| q.lang)).unwrap_or(Lang::Ru);
             self.tell();
@@ -435,7 +436,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     let mut sim = Sim { world, cast, wild, quest, time: 0.0, cam, keys: HashSet::new(), jump: false, acc: 0.0,
         story, board: name, loader: Loader(None, forest), hands: 0.0, fresh: false, signs: true, guest: Who::Jlc };
-    if sim.story.is_some() { sim.cam.watch(); }
+    if sim.story.is_some() {
+        sim.cam.watch();
+        // начинаем с лица Клода, надписи на плате — к зрителю
+        if sim.cam.mode == Mode::Behind { sim.cam.yaw = std::f32::consts::PI; sim.cast.all[0].hero.face = 0.3; }
+    }
     if film.is_some() || length {
         return record(&mut sim, script, &Shoot { to: film.filter(|_| !length), frames, fps, seconds, size, scale: fixed.unwrap_or(1.0), backends });
     }

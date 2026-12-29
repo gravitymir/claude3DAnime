@@ -237,6 +237,32 @@ impl World {
         None
     }
 
+    /// Тесно: рядом стена или под ногами уже не плата
+    pub fn tight(&self, p: Vec3) -> bool { self.height(p.x, p.z) < -0.5 || self.wall(p.x, p.z, 2.6, p.y.max(0.0) + 0.9) }
+    /// Ближайшее к `from` место на плате, где можно стоять и ходить
+    pub fn free(&self, from: Vec3) -> Option<Vec3> { self.free_if(from, |_| true) }
+    /// Стоящего в `p` заслоняет высокая деталь: `to_cam` — по земле к камере
+    pub fn hidden(&self, p: Vec3, to_cam: Vec3) -> bool {
+        let side = Vec3::new(to_cam.z, 0.0, -to_cam.x) * 2.5;
+        (2..12).any(|i| { let d = i as f32 * 1.5; [-1.0, 0.0, 1.0].iter().any(|s| { let q = p + to_cam * d + side * *s; self.floor(q.x, q.z, 1.0, f32::MAX) > p.y + 2.0 + d * 0.8 }) })
+    }
+    /// То же, но место на виду у камеры
+    pub fn open(&self, from: Vec3, to_cam: Vec3) -> Option<Vec3> { self.free_if(from, |p| !self.hidden(p, to_cam)) }
+    fn free_if(&self, from: Vec3, ok: impl Fn(Vec3) -> bool) -> Option<Vec3> {
+        let mut best: Option<(f32, Vec3)> = None;
+        let mut z = self.min.z + 4.0;
+        while z < self.max.z - 4.0 {
+            let mut x = self.min.x + 4.0;
+            while x < self.max.x - 4.0 {
+                let d = (x - from.x).powi(2) + (z - from.z).powi(2);
+                if best.is_none_or(|b| d < b.0) && self.height(x, z) > -0.5 && !self.wall(x, z, 3.2, 0.9) && ok(Vec3::new(x, 0.0, z)) { best = Some((d, Vec3::new(x, self.floor(x, z, 1.4, 0.9), z))); }
+                x += 1.0;
+            }
+            z += 1.0;
+        }
+        best.map(|b| b.1)
+    }
+
     /// Докуда по плате можно дойти, перепрыгивая низкое, от точки `from`: клетки 1,5 единицы
     pub fn walkable(&self, from: Vec3) -> std::collections::HashSet<(i32, i32)> {
         let ok = |c: (i32, i32)| { let (x, z) = (c.0 as f32 * 1.5, c.1 as f32 * 1.5); self.board_near(Vec3::new(x, 0.0, z), 0.0) && self.height(x, z) > -0.9 && !self.wall(x, z, 2.6, 4.0) };

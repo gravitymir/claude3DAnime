@@ -25,9 +25,14 @@ impl Order {
 enum At { Hands(f32), Air(f32, Vec3), Octo, Safe(f32) }
 struct Pack { hash: String, at: At }
 
+/// Письмо от другой сессии: прилетает конвертом, Клод разворачивает и читает
+pub struct Mail { t: f32, sec: f32, from: Vec3, word: &'static str }
+const POST: f32 = 0.8;
+impl Mail { pub fn open(&self) -> bool { self.t > POST && self.t < POST + self.sec } }
+
 /// Что летает между героями
 #[derive(Default)]
-pub struct Props { packs: Vec<Pack>, idea: Option<f32>, last: String }
+pub struct Props { packs: Vec<Pack>, idea: Option<f32>, last: String, pub mail: Option<Mail> }
 const FLY: f32 = 1.0;
 const SAFE: f32 = 2.0;
 
@@ -51,8 +56,11 @@ impl Cast {
             None
         };
         let work = |c: &mut Cast, s: Option<(Vec3, Vec3)>, tool, sec| c.all[0].order = s.map(|s| Order::new(s, tool, sec));
+        // следующее событие — дочитанное письмо складывает
+        if let Some(m) = &mut self.props.mail { m.t = m.t.max(POST + m.sec); }
         match e.kind {
             Kind::Request => {
+                self.invite(2);
                 self.props.idea = Some(0.0);
                 self.all[2].say(say("ИДЕЯ!", "IDEA!"), true);
                 if named.is_some() || self.rand() < 0.5 { let s = pick(self); let t = [Tool::Solder, Tool::Meter][(self.rand() < 0.4) as usize]; work(self, s, Some(t), 1.2); }
@@ -63,8 +71,17 @@ impl Cast {
             Kind::Export => { let s = pick(self); work(self, s, Some(Tool::Grind), 1.2); }
             Kind::Fix => { self.all[0].say(say("ГОТОВО!", "FIXED!"), true); self.all[0].cheer = 2; }
             Kind::Show => { self.all[0].say(say("СМОТРИ!", "LOOK!"), true); self.all[0].cheer = 1; }
-            Kind::Peer => self.all[1].cheer = 1,
+            Kind::Peer => {
+                self.all[1].cheer = 1; self.all[0].order = None;
+                self.all[0].say(say("ПИСЬМО!", "MAIL!"), false);
+                let k = self.rand();
+                let word = [say("АГА!", "AHA!"), say("ХМ!", "HMM!"), say("ЯСНО!", "GOT IT!")][(k * 3.0) as usize % 3];
+                let (s, c) = self.guests.yaw.sin_cos();
+                let from = self.hands() + Vec3::new(c, 0.0, -s) * if k < 0.5 { 34.0 } else { -34.0 } + Vec3::Y * 16.0;
+                self.props.mail = Some(Mail { t: 0.0, sec: (e.text.chars().count() as f32 / 45.0).clamp(2.0, 14.0), from, word });
+            }
             Kind::Commit => {
+                self.invite(1);
                 self.all[0].order = None;
                 self.stash();                                     // прошлую пачку так и не запушили — сначала её в сейф
                 self.props.packs.push(Pack { hash: e.hash.chars().take(7).collect(), at: At::Hands(0.0) });
@@ -76,9 +93,12 @@ impl Cast {
     /// Новая плата: стоявшие на ней подпрыгивают и приземляются уже на новую
     pub fn moved(&mut self, w: &World) {
         self.settle(w); self.guests.moved();
+        let back = -Vec3::new(self.guests.yaw.sin(), 0.0, self.guests.yaw.cos());
         for a in &mut self.all {
             a.order = None;
             if a.seat == Seat::Riding { continue; }
+            // место занято новой деталью — отпрыгивает на ближайшее свободное
+            if w.tight(a.hero.pos) { if let Some(to) = w.open(a.hero.pos, back).or_else(|| w.free(a.hero.pos)) { a.leap = Some((0.0, a.hero.pos, to)); continue; } }
             let p = &mut a.hero.pos;
             p.x = p.x.clamp(w.min.x + 4.0, w.max.x - 4.0); p.z = p.z.clamp(w.min.z + 4.0, w.max.z - 4.0);
             p.y = p.y.max(w.floor(p.x, p.z, 2.8, f32::MAX) + 1.0);
@@ -91,6 +111,12 @@ impl Cast {
         if let Some(t) = &mut self.props.idea {
             *t += dt;
             if *t > 0.5 + FLY { self.props.idea = None; if self.all[0].order.is_none() { self.all[0].cheer = 1; } }
+        }
+        if let Some(m) = &mut self.props.mail {
+            let was = m.t; m.t += dt;
+            let end = POST + m.sec; let word = m.word;
+            if was < end && m.t >= end { self.all[0].say(word, true); }
+            if m.t > end + 0.35 { self.props.mail = None; }
         }
         let from = self.hands();
         for p in &mut self.props.packs {
@@ -122,6 +148,7 @@ impl Cast {
             }
             halo(glow, p, 5.0 * s * far, Vec3::new(0.9, 0.6, 0.12), cam);
         }
+        if let Some(m) = &self.props.mail { self.letter(o, m); }
         let mut safe = false;
         for p in &self.props.packs {
             let (at, yaw, size) = match p.at {
@@ -145,6 +172,26 @@ impl Cast {
             o.cube(f * Mat4::from_translation(Vec3::new(0.0, 3.5 * px, -0.6)) * Mat4::from_scale(Vec3::new((text::width(&p.hash) as f32 + 5.0) * px, 11.0 * px, 0.3)), hex(0x1a1f38), [0.0, 0.8, 0.1, 0.0]);
             text::draw(o, f, &p.hash, px, 0xffffff, 0x2a2340);
         }
+    }
+    fn letter(&self, o: &mut Mesh, m: &Mail) {
+        let h = &self.all[0].hero;
+        let mut cube = |x: Mat4, s: Vec3, p: Vec3, c| o.cube(x * Mat4::from_translation(p) * Mat4::from_scale(s), hex(c), [0.0, 0.9, 0.08, 0.0]);
+        let dir = Vec3::new(h.face.sin(), 0.0, h.face.cos());
+        let held = h.pos + dir * 5.0 + Vec3::Y * 2.6;
+        if m.t < POST {
+            let k = ease(m.t / POST);
+            let x = Mat4::from_translation(m.from.lerp(held, k) + Vec3::Y * 6.0 * k * (1.0 - k)) * Mat4::from_rotation_y(h.face + (1.0 - k) * 7.0) * Mat4::from_rotation_x(-0.7);
+            cube(x, Vec3::new(5.0, 3.4, 0.4), Vec3::ZERO, 0xf4efe0);
+            for (z, s) in [(0.55, -1.0), (-0.55, 1.0)] { cube(x * Mat4::from_translation(Vec3::new(s * 1.2, 0.65, 0.05)) * Mat4::from_rotation_z(z), Vec3::new(3.0, 0.3, 0.45), Vec3::ZERO, 0xb9ac8c); }
+            cube(x, Vec3::new(0.9, 0.9, 0.6), Vec3::Y * 0.1, 0xd8433b);
+            return;
+        }
+        let k = ease((m.t - POST) / 0.25) * ease((POST + m.sec + 0.35 - m.t) / 0.3);
+        if k < 0.02 { return; }
+        // лист лежит на руках, верхний край дальше от Клода и чуть приподнят
+        let x = Mat4::from_translation(held) * Mat4::from_rotation_y(h.face) * Mat4::from_rotation_x(-0.25) * Mat4::from_scale(Vec3::new(k, 1.0, k));
+        cube(x, Vec3::new(5.4, 0.2, 6.0), Vec3::ZERO, 0xf8f5ea);
+        for i in 0..6 { let w = [4.2, 3.4, 4.0, 4.3, 2.9, 1.8][i]; cube(x, Vec3::new(w, 0.1, 0.36), Vec3::new((4.3 - w) * 0.5, 0.14, 2.1 - i as f32 * 0.85), if i == 0 { 0x4f8fd0 } else { 0x8a8f9c }); }
     }
     /// Сейф: выскакивает, глотает пачку, захлопывается и исчезает
     fn safe(&self, o: &mut Mesh, at: Vec3, yaw: f32, t: f32) {
@@ -191,6 +238,37 @@ mod tests {
         assert!(c.props.packs.len() == 1 && c.props.packs[0].at == At::Octo && c.props.packs[0].hash == "abc1234");
         c.play(&w, &ev[4], Lang::Ru); assert!(c.busy()); let t = run(&mut c, &w, 5.0);
         assert!(c.props.packs.is_empty() && t < 3.0);
+    }
+    #[test]
+    fn hops_out_of_a_part_that_took_his_place() {
+        let w = world(); let mut c = Cast::new(&w); c.auto = true;
+        c.all[0].hero.pos = Vec3::new(25.0, 0.0, 12.0);
+        c.moved(&w); assert!(c.all[0].leap.is_some());
+        for _ in 0..150 { c.step(&w, Intent::default(), 1.0 / 120.0); }
+        assert!(!w.tight(c.all[0].hero.pos) && c.all[0].hero.pos.y < 1.0, "{}", c.all[0].hero.pos);
+        // забрёл в тесноту сам — тоже выбирается
+        c.all[0].hero.pos = Vec3::new(25.0, 0.0, 12.0);
+        for _ in 0..400 { c.step(&w, Intent::default(), 1.0 / 120.0); }
+        assert!(!w.tight(c.all[0].hero.pos));
+    }
+    #[test]
+    fn reads_the_letter_facing_the_viewer() {
+        let w = world(); let mut c = Cast::new(&w); c.auto = true; c.guests.yaw = std::f32::consts::PI;
+        let mut e = sample(&Opts::default(), Lang::Ru).events[0].clone(); e.kind = Kind::Peer; e.text = "x".repeat(200);
+        c.play(&w, &e, Lang::Ru); assert!(!c.busy() || c.all[1].cheer > 0);
+        for _ in 0..240 { c.step(&w, Intent::default(), 1.0 / 120.0); }
+        assert!(c.all[0].hero.reads && c.all[0].hero.face.cos() > 0.85, "{}", c.all[0].hero.face);
+        for _ in 0..600 { c.step(&w, Intent::default(), 1.0 / 120.0); }
+        assert!(c.props.mail.is_none() && !c.all[0].hero.reads);
+    }
+    #[test]
+    fn friends_drop_by_and_leave() {
+        let w = world(); let mut c = Cast::new(&w); c.auto = true;
+        let e = sample(&Opts::default(), Lang::Ru).events[3].clone();
+        c.play(&w, &e, Lang::Ru);
+        let (mut near, mut far) = (f32::MAX, 0.0f32);
+        for i in 0..1800 { c.step(&w, Intent::default(), 1.0 / 120.0); let d = c.all[1].hero.pos.distance(c.all[0].hero.pos); near = near.min(d); if i > 1000 { far = far.max(d); } }
+        assert!(near < 30.0 && far > 35.0, "{near} {far}");
     }
     #[test]
     fn new_board_never_swallows_a_hero() {

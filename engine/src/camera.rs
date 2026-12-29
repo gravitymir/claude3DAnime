@@ -30,6 +30,8 @@ impl Camera {
     }
     /// Для ленты: повыше и подальше, чтобы детали не закрывали Клода
     pub fn watch(&mut self) { if self.mode == Mode::Behind { self.pitch = 0.78; self.dist = 40.0; } if self.mode == Mode::Board { self.zoom = 1.1; } }
+    /// Лента: надписи на плате читаются, а ракурс понемногу меняется туда-сюда. `t` — сколько идёт, `dt` — шаг
+    pub fn sway(&mut self, t: f32, dt: f32) { if self.mode == Mode::Behind { const W: f32 = std::f32::consts::TAU / 44.0; self.yaw += (t * W).cos() * 0.6 * W * dt; } }
     pub fn wheel(&mut self, k: f32) {
         if self.mode == Mode::Board { self.zoom = (self.zoom * 0.9f32.powf(k)).clamp(0.25, 1.8); }
         else { self.dist = (self.dist * 0.9f32.powf(k)).clamp(12.0, 90.0); }

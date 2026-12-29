@@ -28,6 +28,8 @@ pub struct Hero {
     arms: f32, arms_t: f32,
     /// жмурится, машет руками — реакция на чужую работу
     pub squint: bool, pub scared: bool,
+    /// читает письмо: взгляд вниз, водит глазами по строчкам
+    pub reads: bool,
     tool: Option<Tool>, hold: f32, working: bool, spin: f32,
     meter: Vec3, pub read: &'static str,
     rng: u32,
@@ -56,7 +58,7 @@ impl Hero {
     }
     pub fn new(kind: Kind, pos: Vec3) -> Hero {
         Hero { kind, pos, face: 0.6, vel: Vec3::ZERO, ground: true, pre: 0.0, jump_h: 0.0,
-            sq: 1.0, sq_v: 0.0, crouch: 0.0, phase: 0.0, t: 0.0, blink: 0.0, next_blink: 1.5, closed: 0.0, look: Vec2::ZERO, look_t: Vec2::ZERO, arms: 0.0, arms_t: 0.0, squint: false, scared: false, tool: None, hold: 0.0, working: false, spin: 0.0, meter: Vec3::ZERO, read: "0.00",
+            sq: 1.0, sq_v: 0.0, crouch: 0.0, phase: 0.0, t: 0.0, blink: 0.0, next_blink: 1.5, closed: 0.0, look: Vec2::ZERO, look_t: Vec2::ZERO, arms: 0.0, arms_t: 0.0, squint: false, scared: false, reads: false, tool: None, hold: 0.0, working: false, spin: 0.0, meter: Vec3::ZERO, read: "0.00",
             rng: 0x2f6e2b1 + kind as u32 * 7919 }
     }
 
@@ -75,6 +77,7 @@ impl Hero {
 
     pub fn step(&mut self, w: &World, want: Intent, dt: f32) {
         self.look_t = Vec2::ZERO; self.arms_t = 0.0;
+        if self.reads { self.look_t = Vec2::new((self.t * 3.2).sin() * 0.7, -0.9); self.arms_t = 0.3; }
         // другой инструмент — сперва убрать прежний
         let swap = self.tool.is_some() && want.tool != self.tool && self.hold > 0.05;
         self.working = want.tool.is_some() && self.ground && !swap;
