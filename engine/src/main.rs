@@ -1,5 +1,5 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod act; mod camera; mod cast; mod fx; mod glb; mod gpu; mod hero; mod hud; mod land; mod models; mod pace; mod quest; mod story; mod text; mod wild; mod world;
+mod act; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod hero; mod hud; mod land; mod models; mod pace; mod quest; mod story; mod text; mod wild; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
@@ -86,6 +86,8 @@ impl Sim {
             self.cam.shake = self.cast.shake();
         }
     }
+    /// Ровно один шаг
+    fn tick(&mut self) { self.acc = 0.0; self.advance(DT * 1.001); }
     fn switch(&mut self) { self.cast.next(); self.cam.follow(&self.cast.me().hero); }
     fn live(&self, view: &gpu::View) -> gpu::Live {
         let mut m = world::Mesh::default(); self.wild.draw(&mut m);
@@ -246,20 +248,96 @@ fn load(board: &Path) -> Result<glb::Glb, String> {
 
 fn open_world(board: &Path, forest: bool) -> Result<World, String> { World::new(load(board)?, board.to_string_lossy().contains("boards-kicad"), forest) }
 
-/// «w2 shift+w1 space d0.5»: какие клавиши держать и сколько секунд (без числа — нажать и подождать 0,1 с)
-fn play(sim: &mut Sim, script: &str) -> Result<(), String> {
-    for tok in script.split_whitespace() {
-        let cut = tok.find(|c: char| c.is_ascii_digit()).unwrap_or(tok.len());
-        let sec: f32 = if cut < tok.len() { tok[cut..].parse().map_err(|_| format!("не понял «{tok}»"))? } else { 0.1 };
-        sim.keys.clear();
-        for k in tok[..cut].split('+').filter(|k| !k.is_empty()) {
-            sim.keys.insert(match k { "w" => KeyCode::KeyW, "a" => KeyCode::KeyA, "s" => KeyCode::KeyS, "d" => KeyCode::KeyD,
-                "q" => KeyCode::KeyQ, "e" => KeyCode::KeyE, "c" => KeyCode::KeyC, "shift" => KeyCode::ShiftLeft,
-                "space" => { sim.jump = true; KeyCode::Space } "tab" => { sim.switch(); continue } "f" => { sim.cast.hop(); continue } "wait" => continue, k => TOOLS.iter().find(|t| t.1 == k).ok_or(format!("нет клавиши «{k}»"))?.0 });
-        }
-        for _ in 0..(sec / DT).round() as u32 { sim.acc = 0.0; sim.advance(DT * 1.001); }
+#[derive(Clone, Copy)]
+enum Press { Hold(KeyCode), Jump, Next, Hop }
+
+/// Записанное управление: «w2 shift+w1 space d0.5» — какие клавиши держать и сколько секунд (без числа — нажать и подождать 0,1 с)
+struct Script { list: Vec<(Vec<Press>, u32)>, i: usize, left: u32 }
+impl Script {
+    fn parse(s: &str) -> Result<Script, String> {
+        let list = s.split_whitespace().map(|tok| {
+            let cut = tok.find(|c: char| c.is_ascii_digit()).unwrap_or(tok.len());
+            let sec: f32 = if cut < tok.len() { tok[cut..].parse().map_err(|_| format!("не понял «{tok}»"))? } else { 0.1 };
+            let keys = tok[..cut].split('+').filter(|k| !k.is_empty() && *k != "wait").map(|k| Ok(match k {
+                "w" => Press::Hold(KeyCode::KeyW), "a" => Press::Hold(KeyCode::KeyA), "s" => Press::Hold(KeyCode::KeyS), "d" => Press::Hold(KeyCode::KeyD),
+                "q" => Press::Hold(KeyCode::KeyQ), "e" => Press::Hold(KeyCode::KeyE), "c" => Press::Hold(KeyCode::KeyC), "shift" => Press::Hold(KeyCode::ShiftLeft),
+                "space" => Press::Jump, "tab" => Press::Next, "f" => Press::Hop,
+                k => Press::Hold(TOOLS.iter().find(|t| t.1 == k).ok_or(format!("нет клавиши «{k}»"))?.0) })).collect::<Result<_, String>>()?;
+            Ok((keys, (sec / DT).round() as u32))
+        }).collect::<Result<_, String>>()?;
+        Ok(Script { list, i: 0, left: 0 })
     }
-    sim.keys.clear();
+    /// Один шаг мира; ложь — клавиши кончились
+    fn step(&mut self, sim: &mut Sim) -> bool {
+        while self.left == 0 {
+            sim.keys.clear();
+            let Some((keys, n)) = self.list.get(self.i) else { return false };
+            for k in keys { match k {
+                Press::Hold(k) => { sim.keys.insert(*k); }
+                Press::Jump => { sim.jump = true; sim.keys.insert(KeyCode::Space); }
+                Press::Next => sim.switch(), Press::Hop => sim.cast.hop() } }
+            (self.i, self.left) = (self.i + 1, *n);
+        }
+        self.left -= 1;
+        sim.tick();
+        true
+    }
+}
+
+/// Куда и как снимать ролик
+struct Shoot { to: Option<PathBuf>, frames: film::Range, fps: u32, seconds: Option<f32>, size: (u32, u32), scale: f32, backends: wgpu::Backends }
+
+/// Ролик без окна. Мир всегда проживается с начала, поэтому части, снятые порознь, стыкуются кадр в кадр.
+/// `to` нет — только посчитать кадры.
+fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
+    const TAIL: f32 = 1.5;                                          // сколько держать последний кадр ленты
+    if sim.story.is_none() && script.list.is_empty() && o.seconds.is_none() && o.frames.to == u32::MAX { return Err("не знаю, когда закончить: нужны --keys, --seconds, --frames или --story".into()); }
+    let one = o.to.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")));
+    if let Some(p) = o.to.as_ref().filter(|p| one && p.exists()) { return Err(format!("{} уже есть", p.display())); }
+    let last = o.seconds.map_or(u32::MAX, |s| (s * o.fps as f32).round() as u32).min(o.frames.to);
+    let mut set: Option<(gpu::Gpu, gpu::Reel, film::Film, Signs)> = None;
+    let start = |world: &World, to: &Path| -> Result<_, String> {
+        let ad = gpu::adapter(&gpu::instance(o.backends), None)?;
+        println!("{} через {}", ad.get_info().name, ad.get_info().backend);
+        let mut g = gpu::Gpu::new(&ad, wgpu::TextureFormat::Rgba8UnormSrgb, o.size, world)?;
+        g.resize(o.size, o.scale);
+        let r = g.reel(3);
+        let f = film::Film::new(&if one { to.into() } else { to.join(film::part_name(o.frames)) }, o.size, o.fps)?;
+        Ok((g, r, f, Signs::default()))
+    };
+    sim.cam.settle(&sim.world, sim.cast.me());
+    let (mut n, mut over, mut said, mut t) = (0u32, 0.0f32, Instant::now(), Instant::now());
+    while n < last {
+        for _ in 0..120 / o.fps {
+            let more = script.step(sim);
+            if !more { sim.tick(); }
+            if match &sim.story { Some(s) => s.done(), None => !more && !script.list.is_empty() && o.seconds.is_none() && o.frames.to == u32::MAX } { over += DT; }
+        }
+        if over > if sim.story.is_some() { TAIL } else { 0.0 } { break; }
+        let view = sim.cam.view(&sim.world, sim.cast.me(), o.size.0 as f32 / o.size.1 as f32, 1.0 / o.fps as f32);
+        n += 1;
+        if n <= o.frames.from || o.to.is_none() { continue; }
+        if set.is_none() {
+            if o.frames.from > 0 { println!("до кадра {} мир прожит за {:.1} с", o.frames.from, t.elapsed().as_secs_f32()); }
+            set = Some(start(&sim.world, o.to.as_deref().unwrap())?); sim.fresh = false; t = Instant::now(); said = t;
+        }
+        let Some((g, reel, film, signs)) = &mut set else { continue };
+        if std::mem::take(&mut sim.fresh) { g.board(&sim.world); }
+        signs.update(sim.hud(), o.size, g);
+        if let Some(px) = g.roll(reel, &view, &sim.live(&view))? { film.add(px)?; }
+        if said.elapsed().as_secs() >= 10 {
+            said = Instant::now();
+            let made = n - o.frames.from;
+            println!("кадр {n}{}, {:.1} к/с", if last < u32::MAX { format!(" из {last}") } else { String::new() }, made as f32 / t.elapsed().as_secs_f32());
+        }
+    }
+    let Some(to) = &o.to else { println!("кадров: {n}, это {:.1} с; мир прожит за {:.1} с", n as f32 / o.fps as f32, t.elapsed().as_secs_f32()); return Ok(()) };
+    let Some((g, mut reel, mut film, _)) = set else { return Err(format!("ролик кончается на кадре {n}, а начать просили с {}", o.frames.from)) };
+    while let Some(px) = g.develop(&mut reel)? { film.add(px)?; }
+    let file = if one { to.clone() } else { to.join(film::part_name(film::Range { from: o.frames.from, to: n })) };
+    film.finish(&file)?;
+    let (made, sec) = (n - o.frames.from, t.elapsed().as_secs_f32());
+    println!("ролик: {}, кадров {made}, {:.1} с видео за {sec:.0} с, {:.1} к/с", file.display(), made as f32 / o.fps as f32, made as f32 / sec);
     Ok(())
 }
 
@@ -269,6 +347,7 @@ fn run() -> Result<(), String> {
     let (mut fixed, mut place, mut start, mut done) = (None, None, None, None);
     let mut backends = wgpu::Backends::VULKAN;
     let (mut tape, mut opts, mut lang, mut missing) = (None, story::Opts::default(), Lang::Ru, None);
+    let (mut film, mut frames, mut fps, mut seconds, mut length, mut join) = (None, film::Range::default(), 60u32, None, false, None);
     let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or(format!("{a}: нет значения"));
@@ -285,6 +364,12 @@ fn run() -> Result<(), String> {
             "--fit" => opts.fit = val()?.parse().map_err(|_| "--fit секунды")?,
             "--missing" => missing = Some(val()?),
             "--shot" => shot = Some(val()?),
+            "--record" => film = Some(PathBuf::from(val()?)),
+            "--length" => length = true,
+            "--frames" => frames = film::Range::parse(&val()?).ok_or("--frames С..ДО")?,
+            "--fps" => fps = val()?.parse().ok().filter(|f| *f > 0 && 120 % f == 0).ok_or("--fps 24, 30, 40, 60 или 120")?,
+            "--seconds" => seconds = Some(val()?.parse::<f32>().ok().filter(|s| *s > 0.0).ok_or("--seconds больше нуля")?),
+            "--join" => join = Some((PathBuf::from(val()?), PathBuf::from(val()?))),
             "--keys" => script = val()?,
             "--cam" => mode = match val()?.as_str() { "behind" => Mode::Behind, "eyes" => Mode::Eyes, "board" => Mode::Board, x => return Err(format!("нет камеры «{x}»")) },
             "--size" => { let v = val()?; let (w, h) = v.split_once('x').ok_or("--size ШxВ")?;
@@ -296,6 +381,14 @@ fn run() -> Result<(), String> {
             _ => board = Some(PathBuf::from(&a)),
         }
     }
+    if let Some((dir, file)) = join {
+        if file.exists() { return Err(format!("{} уже есть", file.display())); }
+        let n = film::join(&dir, &file)?;
+        println!("ролик: {}, кадров {n}", file.display());
+        return Ok(());
+    }
+    if film.is_some() && (size.0 % 2 == 1 || size.1 % 2 == 1) { return Err("для ролика ширина и высота --size должны быть чётными".into()); }
+    let mut script = Script::parse(&script)?;
     let story = tape.map(|p| Story::load(&p, &opts, lang)).transpose()?;
     if let (Some(p), Some(s)) = (&missing, &story) {
         let list: std::collections::BTreeMap<_, _> = s.missing().into_iter().map(|t| (t, "")).collect();
@@ -324,7 +417,10 @@ fn run() -> Result<(), String> {
     let mut sim = Sim { world, cast, wild, quest, time: 0.0, cam, keys: HashSet::new(), jump: false, acc: 0.0,
         story, board: name, loader: Loader(None, forest), hands: 0.0, fresh: false, signs: true };
     if sim.story.is_some() { sim.cam.watch(); }
-    play(&mut sim, &script)?;
+    if film.is_some() || length {
+        return record(&mut sim, script, &Shoot { to: film.filter(|_| !length), frames, fps, seconds, size, scale: fixed.unwrap_or(1.0), backends });
+    }
+    while script.step(&mut sim) {}
 
     if shot.is_some() || bench > 0 {
         let ad = gpu::adapter(&gpu::instance(backends), None)?;

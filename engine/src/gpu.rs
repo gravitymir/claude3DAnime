@@ -335,25 +335,50 @@ impl Gpu {
         Ok(t0.elapsed().as_secs_f32() * 1000.0 / n as f32)
     }
 
-    /// Кадр в память — для снимков, а потом и для роликов.
+    /// Кадр в память — для снимков
     pub fn shot(&mut self, view: &View, live: &Live) -> Result<image::RgbaImage, String> {
+        let mut r = self.reel(1);
+        self.roll(&mut r, view, live)?;
+        let px = self.develop(&mut r)?.ok_or("нет кадра")?;
+        image::RgbaImage::from_raw(self.out.0, self.out.1, px).ok_or("кадр не того размера".into())
+    }
+
+    /// Плёнка на n кадров: пока один читается в память, видеокарта уже рисует следующий
+    pub fn reel(&self, n: usize) -> Reel {
         let (w, h) = self.out;
-        let t = target(&self.device, self.out, self.format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
-        self.render(&t.create_view(&Default::default()), view, live);
         let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: row as u64 * h as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        Reel { row, busy: Default::default(), free: (0..n).map(|_| (
+            target(&self.device, self.out, self.format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+            self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: row as u64 * h as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }))).collect() }
+    }
+    /// Снять кадр. Если плёнка кончилась, сначала отдаёт самый старый.
+    pub fn roll(&mut self, r: &mut Reel, view: &View, live: &Live) -> Result<Option<Vec<u8>>, String> {
+        let old = if r.free.is_empty() { self.develop(r)? } else { None };
+        let (t, buf) = r.free.pop().ok_or("плёнка без кадров")?;
+        self.render(&t.create_view(&Default::default()), view, live);
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(t.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } }, t.size());
-        self.queue.submit([enc.finish()]);
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(r.row), rows_per_image: None } }, t.size());
+        let at = self.queue.submit([enc.finish()]);
         buf.map_async(wgpu::MapMode::Read, .., |_| {});
-        self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).map_err(|e| e.to_string())?;
-        let data = buf.get_mapped_range(..).map_err(|e| e.to_string())?;
-        let px: Vec<u8> = data.chunks(row as usize).flat_map(|r| r[..w as usize * 4].to_vec()).collect();
-        image::RgbaImage::from_raw(w, h, px).ok_or("кадр не того размера".into())
+        r.busy.push_back((at, t, buf));
+        Ok(old)
+    }
+    /// Самый старый из снятых кадров, строки RGBA подряд
+    pub fn develop(&self, r: &mut Reel) -> Result<Option<Vec<u8>>, String> {
+        let Some((at, t, buf)) = r.busy.pop_front() else { return Ok(None) };
+        self.device.poll(wgpu::PollType::Wait { submission_index: at, timeout: None }).map_err(|e| e.to_string())?;
+        let len = t.width() as usize * 4;
+        let mut px = Vec::with_capacity(len * t.height() as usize);
+        { let d = buf.get_mapped_range(..).map_err(|e| e.to_string())?; for l in d.chunks(r.row as usize) { px.extend_from_slice(&l[..len]); } }
+        buf.unmap();
+        r.free.push((t, buf));
+        Ok(Some(px))
     }
 }
+
+pub struct Reel { row: u32, free: Vec<(wgpu::Texture, wgpu::Buffer)>, busy: std::collections::VecDeque<(Option<wgpu::SubmissionIndex>, wgpu::Texture, wgpu::Buffer)> }
 
 fn draw(p: &mut wgpu::RenderPass, vb: &wgpu::Buffer, ib: &wgpu::Buffer, n: u32) {
     if n == 0 { return; }
