@@ -15,12 +15,14 @@ pub struct Camera {
     pub shake: Vec3,
     /// показ того, что изменилось после починки, и сколько он уже идёт
     pub show: Option<(Show, f32)>,
+    /// на кого ещё оглянуться и насколько уже повернулись
+    pub glance: Option<(Vec3, f32)>, turned: (Vec3, f32),
     at: Vec3, lift: f32, near: f32,
 }
 
 impl Camera {
     pub fn new(mode: Mode, h: &Hero) -> Camera {
-        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, show: None, at: h.pos, lift: 0.0, near: 1.0 }
+        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, show: None, glance: None, turned: (Vec3::ZERO, 0.0), at: h.pos, lift: 0.0, near: 1.0 }
     }
     pub fn turn(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx; 
@@ -75,6 +77,11 @@ impl Camera {
         let eye = if self.mode == Mode::Board { eye } else { eye + self.shake };
         let to = match self.mode { Mode::Behind => self.at, Mode::Eyes => eye + look, Mode::Board => w.center() };
         let (mut eye, mut to, mut fov) = (eye, to, fov);
+        // гость говорит — чуть поворачиваемся к нему и отходим, чтобы был виден и он, и Клод
+        let on = self.glance.filter(|g| self.mode == Mode::Behind && a.seat != Seat::Riding && g.0.distance(eye) < 170.0);
+        if let Some((g, _)) = on { self.turned.0 = if self.turned.1 < 0.01 { g } else { self.turned.0.lerp(g, (dt * 3.0).min(1.0)) }; }
+        self.turned.1 += (on.map_or(0.0, |g| g.1) - self.turned.1) * (dt * 2.5).min(1.0);
+        if self.turned.1 > 0.001 { let k = self.turned.1; to = to.lerp(self.turned.0, 0.4 * k); fov += 14.0 * k; }
         if let Some((s, t)) = &mut self.show {
             *t += dt;
             let k = ease(*t / 1.1) * ease((s.sec - *t) / 1.1);

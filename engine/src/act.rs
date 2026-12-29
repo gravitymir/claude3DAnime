@@ -39,6 +39,7 @@ impl Cast {
         let say = |ru, en| if lang == Lang::Ru { ru } else { en };
         let named = part_in(&e.text).find(|p| w.parts.contains_key(*p)).map(String::from);
         let me = self.all[0].hero.pos;
+        if let Some(g) = crate::guest::Who::named(&e.text) { self.guests.call(w, g, me); }
         // деталь из текста, а без неё — любая другая, не та же, что в прошлый раз
         let pick = |c: &mut Cast| -> Option<(Vec3, Vec3)> {
             for n in 0..12 {
@@ -74,7 +75,7 @@ impl Cast {
     fn stash(&mut self) { for p in &mut self.props.packs { if !matches!(p.at, At::Safe(_)) { p.at = At::Safe(0.0); } } }
     /// Новая плата: стоявшие на ней подпрыгивают и приземляются уже на новую
     pub fn moved(&mut self, w: &World) {
-        self.settle(w);
+        self.settle(w); self.guests.moved();
         for a in &mut self.all {
             a.order = None;
             if a.seat == Seat::Riding { continue; }

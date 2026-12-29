@@ -1,9 +1,10 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod act; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod hero; mod hud; mod land; mod models; mod pace; mod parcel; mod quest; mod story; mod text; mod wild; mod world;
+mod act; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod guest; mod hero; mod hud; mod land; mod models; mod pace; mod parcel; mod quest; mod story; mod text; mod wild; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
 use models::Tool;
+use guest::Who;
 use hero::Intent;
 use std::{collections::HashSet, path::{Path, PathBuf}, sync::Arc, time::Instant};
 use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::*, event_loop::{ActiveEventLoop, EventLoop},
@@ -20,7 +21,7 @@ const TOOLS: [(KeyCode, &str, Tool); 6] = [(KeyCode::Digit1, "weld", Tool::Weld)
 type Hud = Option<(Option<hud::Caption>, Option<hud::Top>)>;
 
 struct Sim { world: World, cast: Cast, wild: wild::Wild, quest: Option<quest::Quest>, time: f32, cam: Camera, keys: HashSet<KeyCode>, jump: bool, acc: f32,
-    story: Option<Story>, board: String, loader: Loader, hands: f32, fresh: bool, signs: bool }
+    story: Option<Story>, board: String, loader: Loader, hands: f32, fresh: bool, signs: bool, guest: Who }
 
 /// Следующую плату читает заранее в отдельном потоке
 #[derive(Default)]
@@ -76,6 +77,8 @@ impl Sim {
             let me = want.dir.length() > 0.1 || want.jump || want.crouch || want.up || want.tool.is_some();
             self.hands = if me { 4.0 } else { self.hands - DT };
             self.cast.auto = self.story.is_some() && self.hands <= 0.0;
+            self.cast.guests.yaw = self.cam.yaw;
+            self.cast.guests.lang = self.story.as_ref().map(|s| s.lang).or(self.quest.as_ref().map(|q| q.lang)).unwrap_or(Lang::Ru);
             self.tell();
             self.cast.step(&self.world, want, DT);
             let seen: Vec<_> = self.cast.all.iter().map(|a| wild::Seen { pos: a.hero.pos, foot: a.seat != cast::Seat::Riding, clawd: a.hero.kind == models::Kind::Clawd }).collect();
@@ -84,14 +87,18 @@ impl Sim {
             if me && want.tool.is_none() { self.cam.skip(); }
             self.time += DT;
             self.cam.shake = self.cast.shake();
+            // в ролике камера вполоборота следит и за осмотром, а в игре не мешает
+            let near = self.cast.guests.here().filter(|g| self.story.is_some() && g.distance(self.cast.all[0].hero.pos) < 60.0);
+            self.cam.glance = self.cast.guests.speaking().map(|g| (g, 1.0)).or(near.map(|g| (g, 0.75)));
         }
     }
+    fn call(&mut self, who: Who) -> bool { let p = self.cast.all[0].hero.pos; self.cast.guests.call(&self.world, who, p) }
     /// Ровно один шаг
     fn tick(&mut self) { self.acc = 0.0; self.advance(DT * 1.001); }
     fn switch(&mut self) { self.cast.next(); self.cam.follow(&self.cast.me().hero); }
     fn live(&self, view: &gpu::View) -> gpu::Live {
         let mut m = world::Mesh::default(); self.wild.draw(&mut m);
-        let mut l = self.cast.live((self.cam.mode == Mode::Eyes).then_some(self.cast.active), view.cam, m);
+        let mut l = self.cast.live(&self.world, (self.cam.mode == Mode::Eyes).then_some(self.cast.active), view.cam, m);
         if let Some(g) = &self.world.land {
             let swim: Vec<_> = self.cast.all.iter().map(|a| a.hero.pos).filter(|p| p.y < g.water && g.wet(p.x, p.z)).collect();
             g.waves(&mut l.solid, self.time, &swim, self.quest.as_ref().map_or(1.0, |q| q.flow()));
@@ -202,6 +209,7 @@ impl ApplicationHandler for App {
                     }
                     KeyCode::KeyH => self.sim.signs = !self.sim.signs,
                     KeyCode::KeyF => self.sim.cast.hop(),
+                    KeyCode::KeyG => if self.sim.call(self.sim.guest) { self.sim.guest = self.sim.guest.next(); },
                     KeyCode::F11 => if let Some(s) = &self.screen {
                         s.window.set_fullscreen(if s.window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) });
                     },
@@ -249,7 +257,7 @@ fn load(board: &Path) -> Result<glb::Glb, String> {
 fn open_world(board: &Path, forest: bool) -> Result<World, String> { World::new(load(board)?, board.to_string_lossy().contains("boards-kicad"), forest) }
 
 #[derive(Clone, Copy)]
-enum Press { Hold(KeyCode), Jump, Next, Hop }
+enum Press { Hold(KeyCode), Jump, Next, Hop, Guest(Who) }
 
 /// Записанное управление: «w2 shift+w1 space d0.5» — какие клавиши держать и сколько секунд (без числа — нажать и подождать 0,1 с)
 struct Script { list: Vec<(Vec<Press>, u32)>, i: usize, left: u32 }
@@ -261,7 +269,7 @@ impl Script {
             let keys = tok[..cut].split('+').filter(|k| !k.is_empty() && *k != "wait").map(|k| Ok(match k {
                 "w" => Press::Hold(KeyCode::KeyW), "a" => Press::Hold(KeyCode::KeyA), "s" => Press::Hold(KeyCode::KeyS), "d" => Press::Hold(KeyCode::KeyD),
                 "q" => Press::Hold(KeyCode::KeyQ), "e" => Press::Hold(KeyCode::KeyE), "c" => Press::Hold(KeyCode::KeyC), "shift" => Press::Hold(KeyCode::ShiftLeft),
-                "space" => Press::Jump, "tab" => Press::Next, "f" => Press::Hop,
+                "space" => Press::Jump, "tab" => Press::Next, "f" => Press::Hop, "jlc" => Press::Guest(Who::Jlc), "g" => Press::Guest(Who::G), "gpt" => Press::Guest(Who::Gpt),
                 k => Press::Hold(TOOLS.iter().find(|t| t.1 == k).ok_or(format!("нет клавиши «{k}»"))?.0) })).collect::<Result<_, String>>()?;
             Ok((keys, (sec / DT).round() as u32))
         }).collect::<Result<_, String>>()?;
@@ -275,7 +283,7 @@ impl Script {
             for k in keys { match k {
                 Press::Hold(k) => { sim.keys.insert(*k); }
                 Press::Jump => { sim.jump = true; sim.keys.insert(KeyCode::Space); }
-                Press::Next => sim.switch(), Press::Hop => sim.cast.hop() } }
+                Press::Next => sim.switch(), Press::Hop => sim.cast.hop(), Press::Guest(who) => { sim.call(*who); } } }
             (self.i, self.left) = (self.i + 1, *n);
         }
         self.left -= 1;
@@ -426,7 +434,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         cam.show = n.checked_sub(1).and_then(|i| q.show(&world, i)).filter(|s| sec < s.sec).map(|s| (s, sec));
     }
     let mut sim = Sim { world, cast, wild, quest, time: 0.0, cam, keys: HashSet::new(), jump: false, acc: 0.0,
-        story, board: name, loader: Loader(None, forest), hands: 0.0, fresh: false, signs: true };
+        story, board: name, loader: Loader(None, forest), hands: 0.0, fresh: false, signs: true, guest: Who::Jlc };
     if sim.story.is_some() { sim.cam.watch(); }
     if film.is_some() || length {
         return record(&mut sim, script, &Shoot { to: film.filter(|_| !length), frames, fps, seconds, size, scale: fixed.unwrap_or(1.0), backends });
@@ -455,7 +463,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
     if sim.story.is_some() { println!("лента: L — русский или английский, H — убрать надписи; начните управлять — герой ваш, через 4 с без клавиш он снова сам"); }
-    println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка, 3 — паяльник, 4 — отбойный молоток, 5 — мультиметр, 6 — огнетушитель;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
+    println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть, G — позвать гостя,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка, 3 — паяльник, 4 — отбойный молоток, 5 — мультиметр, 6 — огнетушитель;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = App { sim, fixed, backends, screen: None, last: Instant::now(), fps: (0, Instant::now()), drag: false, mouse: None, err: None };
     el.run_app(&mut app).map_err(|e| e.to_string())?;

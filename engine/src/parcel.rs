@@ -25,8 +25,8 @@ fn tar(args: &[&std::ffi::OsStr]) -> Result<(), String> {
 /// Временная папка, которая убирает за собой
 struct Temp(PathBuf);
 impl Temp {
-    fn new() -> Result<Temp, String> {
-        let d = std::env::temp_dir().join(format!("engine-film-{}", std::process::id()));
+    fn new(at: &Path) -> Result<Temp, String> {
+        let d = at.join(format!("engine-film-{}", std::process::id()));
         std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
         Ok(Temp(d))
     }
@@ -47,7 +47,7 @@ fn files(root: &Path) -> Result<BTreeSet<String>, String> {
 pub fn pack(root: &Path, out: &Path, args: &[String]) -> Result<(), String> {
     check(args)?;
     let list = files(root)?;
-    let tmp = Temp::new()?;
+    let tmp = Temp::new(&std::env::temp_dir())?;
     let names = tmp.0.join("files.txt");
     std::fs::write(tmp.0.join(ARGS), serde_json::Value::from(args).to_string()).map_err(|e| e.to_string())?;
     std::fs::write(&names, list.iter().map(|f| format!("{f}\n")).collect::<String>()).map_err(|e| e.to_string())?;
@@ -60,9 +60,10 @@ pub fn pack(root: &Path, out: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Распаковать и снять; `film` получает параметры движка
+/// Распаковать и снять; `film` получает параметры движка. Распаковывает в текущую папку, а не в TEMP: если съёмку
+/// прервут, реплики из пакета сотрутся вместе с папкой задания.
 pub fn film(pack: &Path, to: &Path, film: impl Fn(Vec<String>) -> Result<(), String>) -> Result<(), String> {
-    let tmp = Temp::new()?;
+    let tmp = Temp::new(&std::env::current_dir().map_err(|e| e.to_string())?)?;
     tar(&["-xf".as_ref(), pack.as_ref(), "-C".as_ref(), tmp.0.as_ref()])?;
     let args: Vec<String> = serde_json::from_slice(&std::fs::read(tmp.0.join(ARGS)).map_err(|e| format!("{ARGS}: {e}"))?).map_err(|e| format!("{ARGS}: {e}"))?;
     check(&args)?;

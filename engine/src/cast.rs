@@ -1,5 +1,5 @@
 //! Все герои сразу: Клод на плате, осьминожек на облаке, Мозг в кресле. Одним управляет игрок, остальные живут сами.
-use crate::{act::{Order, Props}, fx::{foam_time, Fx, Work}, gpu::Live, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World}};
+use crate::{act::{Order, Props}, fx::{foam_time, Fx, Work}, gpu::Live, guest::Guests, hero::{Hero, Intent}, models::{self, Kind, Tool}, text, world::{Mesh, World}};
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -32,7 +32,7 @@ const QUIET: f32 = 3.0;          // и столько потом молчит
 
 pub struct Cast { pub all: Vec<Actor>, pub active: usize, pub fx: Fx, pub work: Option<Work>, prank: f32, probe: (Vec3, f32), t: f32, high: f32, rng: u32,
     /// никем не управляют: все живут сами (лента)
-    pub auto: bool, pub props: Props }
+    pub auto: bool, pub props: Props, pub guests: Guests }
 
 /// Табличка в точке `p` лицом к камере
 pub fn facing(p: Vec3, cam: Vec3) -> Mat4 {
@@ -59,7 +59,7 @@ impl Cast {
             let c = w.center(); m.yaw = (c.x - m.pos.x).atan2(c.z - m.pos.z);
             Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, word: ("", 99.0), order: None, cheer: 0 }
         };
-        Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3, auto: false, props: Props::default() }
+        Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3, auto: false, props: Props::default(), guests: Guests::new() }
     }
     pub fn me(&self) -> &Actor { &self.all[self.active] }
     pub fn next(&mut self) { self.active = (self.active + 1) % self.all.len(); }
@@ -90,6 +90,7 @@ impl Cast {
 
     pub fn step(&mut self, w: &World, want: Intent, dt: f32) {
         self.t += dt;
+        let (inspector, talker) = (self.guests.here(), self.guests.speaking());
         for i in 0..self.all.len() {
             let mine = i == self.active && !self.auto;
             let (r1, r2) = (self.rand(), self.rand());
@@ -198,10 +199,15 @@ impl Cast {
                 if t > a.walk.0 {
                     // Клод без дела иногда берётся за инструмент
                     a.job = (a.hero.kind == Kind::Clawd && a.job.is_none() && a.idle > 4.0 && r2 > 0.86).then_some([Tool::Weld, Tool::Grind, Tool::Solder, Tool::Jack, Tool::Meter][(r1 * 5.0) as usize % 5]);
+                    if i == 0 { self.guests.aimed = a.job == Some(Tool::Grind) && inspector.is_some() && r1 * 100.0 % 1.0 < 0.6; }
                 }
                 if t > a.walk.0 { a.walk = (t + 1.0 + r1 * 2.5, if r2 < 0.5 { Vec2::ZERO } else { Vec2::from_angle(r1 * 97.0) * 0.45 }); if a.job.is_some() { a.walk = (t + 3.0 + r1 * 2.0, Vec2::ZERO); } }
                 let p = a.hero.pos + Vec3::new(a.walk.1.x, 0.0, a.walk.1.y) * 14.0;
                 if w.height(p.x, p.z) < a.hero.pos.y - 1.5 { a.walk.1 = -a.walk.1; a.walk.0 = t + 0.6; }     // к краю платы не ходит
+                // шлифует иногда прямо в сторону ревизора: у того щит
+                if let (true, Some(g)) = (self.guests.aimed && a.job.is_some(), inspector) { let d = g - a.hero.pos; a.hero.face = turn(a.hero.face, d.x.atan2(d.z), dt * 8.0); }
+                // с гостем здороваются
+                if let (None, Some(g)) = (a.job, talker) { let d = g - a.hero.pos; a.hero.face = turn(a.hero.face, d.x.atan2(d.z), dt * 6.0); a.walk.1 = Vec2::ZERO; }
                 Intent { dir: if a.seat == Seat::Calling { Vec2::ZERO } else { a.walk.1 }, tool: a.job, ..Default::default() }
             };
             a.hero.step(w, go, dt);
@@ -222,7 +228,10 @@ impl Cast {
         }
         let had = self.fx.burning();
         let body = self.bodies();
+        self.fx.shield = self.guests.shield();
         self.fx.step(w, self.work, &body, dt);
+        self.guests.step(w, self.work, self.all[0].hero.pos, self.fx.struck, dt);
+        if self.all[0].job != Some(Tool::Grind) { self.guests.aimed = false; }
         let now = self.fx.burning();
         if now > had { for a in &mut self.all { if a.hero.kind == Kind::Clawd { a.say("!!", true); } } }
         if let (true, Some(k)) = (now < had, self.work.filter(|k| k.tool == Tool::Ext)) {
@@ -295,12 +304,14 @@ impl Cast {
 
     /// `hide` — чьё тело не рисовать (смотрим его глазами)
     /// `base` — остальное живое, что отбрасывает тень
-    pub fn live(&self, hide: Option<usize>, cam: Vec3, base: Mesh) -> Live {
+    pub fn live(&self, w: &World, hide: Option<usize>, cam: Vec3, base: Mesh) -> Live {
         let mut l = Live { lamp: self.fx.light(), solid: base, ..Default::default() };
         self.draw(&mut l.solid, &mut l.glow, hide);
+        self.guests.draw(&mut l.solid);
         l.shade = l.solid.i.len() as u32;
         self.fx.draw(&mut l.solid, &mut l.glow, &self.bodies(), cam);
         self.draw_props(&mut l.solid, &mut l.glow, cam);
+        self.guests.draw_glow(w, &mut l.solid, &mut l.glow, cam);
         // показание — табличкой к зрителю: над Клодом, а его глазами — над щупами
         if let Some(k) = self.work.filter(|k| k.tool == Tool::Meter) {
             let h = &self.all[k.who].hero;
@@ -438,7 +449,7 @@ mod tests {
         for _ in 0..1800 { c.step(&w, Intent::default(), 1.0 / 120.0); octo |= c.all[1].word.1 < TALK; if c.all[0].word.1 == 0.0 { words.push(c.all[0].word.0); } }
         assert!(words.contains(&"OK!") && !octo, "{words:?}");
         // в облачке что-то есть, и потом оно пропадает
-        let n = |c: &Cast| c.live(None, Vec3::new(0.0, 40.0, 90.0), Mesh::default()).solid.i.len();
+        let n = |c: &Cast| c.live(&w, None, Vec3::new(0.0, 40.0, 90.0), Mesh::default()).solid.i.len();
         c.fx = Fx::new(); c.all[0].word = ("WOA!", 0.5); let a = n(&c); c.all[0].word.1 = 9.0; assert!(a > n(&c) + 1000);
     }
     #[test]

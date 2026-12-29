@@ -24,7 +24,11 @@ pub fn foam_time(d: f32) -> f32 { (d / 45.0).max(0.25) }
 #[derive(Clone, Copy)]
 pub struct Work { pub tool: Tool, pub at: Vec3, pub dir: Vec3, pub who: usize, pub aim: Option<Vec3> }
 
-pub struct Fx { sparks: Vec<Spark>, smoke: Vec<Smoke>, marks: Vec<Mark>, fires: Vec<Fire>, foam: Vec<Foam>, blobs: Vec<Blob>,
+/// Щит гостя: искры отскакивают от него и быстро гаснут
+#[derive(Clone, Copy)]
+pub struct Shield { pub at: Vec3, pub r: f32 }
+
+pub struct Fx { pub shield: Option<Shield>, /** сколько искр в него ударило за шаг */ pub struck: usize, sparks: Vec<Spark>, smoke: Vec<Smoke>, marks: Vec<Mark>, fires: Vec<Fire>, foam: Vec<Foam>, blobs: Vec<Blob>,
     /// кого задело, куда отшатнуться и дым ли это (иначе пена)
     pub hits: Vec<(usize, Vec3, bool)>,
     hot: (Vec3, f32), due: f32, puff: f32, flash: f32, lamp: Vec3, tint: Vec3, t: f32,
@@ -32,7 +36,7 @@ pub struct Fx { sparks: Vec<Spark>, smoke: Vec<Smoke>, marks: Vec<Mark>, fires: 
     wind: (f32, f32), rng: u32 }
 
 impl Fx {
-    pub fn new() -> Fx { Fx { sparks: vec![], smoke: vec![], marks: vec![], fires: vec![], foam: vec![], blobs: vec![], hits: vec![], hot: (Vec3::ZERO, 0.0),
+    pub fn new() -> Fx { Fx { shield: None, struck: 0, sparks: vec![], smoke: vec![], marks: vec![], fires: vec![], foam: vec![], blobs: vec![], hits: vec![], hot: (Vec3::ZERO, 0.0),
         due: 0.0, puff: 0.0, flash: 0.0, lamp: Vec3::ZERO, tint: Vec3::ONE, t: 0.0, wind: (0.0, 0.0), rng: 0x9e37_79b9 } }
     fn rand(&mut self) -> f32 {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 17; self.rng ^= self.rng << 5;
@@ -64,7 +68,7 @@ impl Fx {
 
     /// `heroes` — середины героев: в них попадают дым и пена
     pub fn step(&mut self, w: &World, work: Option<Work>, heroes: &[Vec3], dt: f32) {
-        self.t += dt; self.hits.clear();
+        self.t += dt; self.hits.clear(); self.struck = 0;
         // ветер дует в случайную сторону и время от времени меняется; ни на кого не наводится
         self.wind.1 -= dt;
         if self.wind.1 <= 0.0 { self.wind = (self.rand() * std::f32::consts::TAU, 6.0 + self.rand() * 8.0); }
@@ -132,7 +136,14 @@ impl Fx {
         }
         for s in &mut self.sparks {
             s.t += dt; s.v.y -= 42.0 * dt; s.v *= 1.0 - 0.5 * dt;
-            let q = s.p + s.v * dt;
+            let mut q = s.p + s.v * dt;
+            if let Some(d) = self.shield {
+                let n = q - d.at;
+                if n.length() < d.r && s.v.dot(n) < 0.0 && !s.cold {
+                    let n = n.normalize_or(Vec3::Y); let v = s.v - 2.0 * s.v.dot(n) * n;
+                    s.v = v * 0.45 + Vec3::Y * 6.0; s.life = s.life.min(s.t + 0.4); q = d.at + n * d.r; self.struck += 1;
+                }
+            }
             let h = w.height(q.x, q.z);
             if q.y >= h { s.p = q; }
             else if s.p.y >= h - 0.3 { s.v = Vec3::new(s.v.x * 0.7, s.v.y.abs() * 0.42, s.v.z * 0.7); s.p = Vec3::new(q.x, h + 0.02, q.z); }   // отскок от платы
