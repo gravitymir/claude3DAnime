@@ -1,5 +1,5 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod act; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod hero; mod hud; mod land; mod models; mod pace; mod quest; mod story; mod text; mod wild; mod world;
+mod act; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod hero; mod hud; mod land; mod models; mod pace; mod parcel; mod quest; mod story; mod text; mod wild; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
@@ -341,14 +341,25 @@ fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
     Ok(())
 }
 
-fn run() -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+fn start() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("pack") => parcel::pack(&root(), Path::new(args.get(1).ok_or("pack <пакет.tar> [параметры ролика]")?), &args[2..]),
+        Some("film-pack") if args.len() == 3 => parcel::film(Path::new(&args[1]), Path::new(&args[2]), run),
+        Some("film-pack") => Err("film-pack <пакет.tar> <папка>".into()),
+        _ => run(args),
+    }
+}
+fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf() }
+
+fn run(args: Vec<String>) -> Result<(), String> {
+    let root = root();
     let (mut board, mut shot, mut script, mut size, mut mode, mut bench) = (None, None, String::new(), (1280, 720), Mode::Behind, 0u32);
     let (mut fixed, mut place, mut start, mut done) = (None, None, None, None);
     let mut backends = wgpu::Backends::VULKAN;
     let (mut tape, mut opts, mut lang, mut missing) = (None, story::Opts::default(), Lang::Ru, None);
     let (mut film, mut frames, mut fps, mut seconds, mut length, mut join) = (None, film::Range::default(), 60u32, None, false, None);
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = args.into_iter().peekable();
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or(format!("{a}: нет значения"));
         match a.as_str() {
@@ -452,4 +463,4 @@ fn run() -> Result<(), String> {
     app.err.map_or(Ok(()), Err)
 }
 
-fn main() { if let Err(e) = run() { eprintln!("ошибка: {e}"); std::process::exit(1); } }
+fn main() { if let Err(e) = start() { eprintln!("ошибка: {e}"); std::process::exit(1); } }
