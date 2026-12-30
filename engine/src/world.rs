@@ -251,6 +251,23 @@ impl World {
         let side = Vec3::new(to_cam.z, 0.0, -to_cam.x) * 2.5;
         (2..12).any(|i| { let d = i as f32 * 1.5; [-1.0, 0.0, 1.0].iter().any(|s| { let q = p + to_cam * d + side * *s; self.floor(q.x, q.z, 1.0, f32::MAX) > p.y + 2.0 + d * 0.8 }) })
     }
+    /// Какую долю стоящего в `p` закрывают от глаза `eye` детали платы: 0 — весь на виду, 1 — не видно
+    pub fn covered(&self, p: Vec3, eye: Vec3) -> f32 {
+        let d = (eye - p).with_y(0.0).normalize_or_zero(); let side = Vec3::new(d.z, 0.0, -d.x);
+        let mut hit = 0;
+        for i in 0..15 {
+            let from = p + side * ((i % 5) as f32 - 2.0) * 1.3 + Vec3::Y * ((i / 5) as f32 * 2.0 + 1.6);
+            let ray = eye - from; let far = Vec2::new(ray.x, ray.z).length().max(0.1); let step = ray / far;
+            // первые 2,5 единицы — сам Клод
+            let mut s = 2.5;
+            while s < far {
+                let q = from + step * s;
+                if self.cell(q.x, q.z).is_some_and(|h| h > q.y) { hit += 1; break; }
+                s += 0.4;
+            }
+        }
+        hit as f32 / 15.0
+    }
     /// То же, но место на виду у камеры
     pub fn open(&self, from: Vec3, to_cam: Vec3) -> Option<Vec3> { self.free_if(from, |p| !self.hidden(p, to_cam) && !self.among(p)) }
     fn free_if(&self, from: Vec3, ok: impl Fn(Vec3) -> bool) -> Option<Vec3> {

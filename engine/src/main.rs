@@ -77,7 +77,7 @@ impl Sim {
             let me = want.dir.length() > 0.1 || want.jump || want.crouch || want.up || want.tool.is_some();
             self.hands = if me { 4.0 } else { self.hands - DT };
             self.cast.auto = self.story.is_some() && self.hands <= 0.0;
-            if self.cast.auto { self.cam.sway(self.time, DT); }
+            if self.cast.auto { self.cam.sway(self.time, DT); let a = &self.cast.all[0]; self.cam.dodge(&self.world, a.hero.pos, a.order.as_ref().map(|o| o.to), DT); }
             self.cast.guests.yaw = self.cam.yaw;
             self.cast.guests.lang = self.story.as_ref().map(|s| s.lang).or(self.quest.as_ref().map(|q| q.lang)).unwrap_or(Lang::En);
             self.tell();
@@ -298,6 +298,16 @@ impl Script {
 /// Куда и как снимать ролик
 struct Shoot { to: Option<PathBuf>, frames: film::Range, fps: u32, seconds: Option<f32>, size: (u32, u32), scale: f32, backends: wgpu::Backends }
 
+/// Сколько времени Клода закрывают детали и где дольше всего
+fn veiled(v: &[bool], fps: u32) -> String {
+    let (mut runs, mut i) = (vec![], 0);
+    for g in v.chunk_by(|a, b| a == b) { if g[0] { runs.push((g.len(), i)); } i += g.len(); }
+    runs.sort_by_key(|r| std::cmp::Reverse(r.0));
+    let all: usize = runs.iter().map(|r| r.0).sum(); let sec = |n: usize| n as f32 / fps as f32;
+    let top: Vec<_> = runs.iter().take(5).map(|r| format!("{:.0} с на {}:{:02}", sec(r.0), r.1 / fps as usize / 60, r.1 / fps as usize % 60)).collect();
+    format!("Клод закрыт деталями: {:.1} с ({:.1}%); дольше всего: {}", sec(all), all as f32 * 100.0 / v.len().max(1) as f32, if top.is_empty() { "—".into() } else { top.join(", ") })
+}
+
 /// Ролик без окна. Мир всегда проживается с начала, поэтому части, снятые порознь, стыкуются кадр в кадр.
 /// `to` нет — только посчитать кадры.
 fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
@@ -317,6 +327,7 @@ fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
         Ok((g, r, f, Signs::default()))
     };
     sim.cam.settle(&sim.world, sim.cast.me());
+    let mut veil: Vec<bool> = vec![];                              // по кадрам: закрыт ли Клод деталями хотя бы на шестую часть
     let (mut n, mut over, mut said, mut t) = (0u32, 0.0f32, Instant::now(), Instant::now());
     while n < last {
         for _ in 0..120 / o.fps {
@@ -327,6 +338,7 @@ fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
         if over > if sim.story.is_some() { TAIL } else { 0.0 } { break; }
         let view = sim.cam.view(&sim.world, sim.cast.me(), o.size.0 as f32 / o.size.1 as f32, 1.0 / o.fps as f32);
         n += 1;
+        if o.to.is_none() { veil.push(sim.world.covered(sim.cast.all[0].hero.pos, view.cam) > 0.15); }
         if n <= o.frames.from || o.to.is_none() { continue; }
         if set.is_none() {
             if o.frames.from > 0 { println!("до кадра {} мир прожит за {:.1} с", o.frames.from, t.elapsed().as_secs_f32()); }
@@ -342,7 +354,7 @@ fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
             println!("кадр {n}{}, {:.1} к/с", if last < u32::MAX { format!(" из {last}") } else { String::new() }, made as f32 / t.elapsed().as_secs_f32());
         }
     }
-    let Some(to) = &o.to else { println!("кадров: {n}, это {:.1} с; мир прожит за {:.1} с", n as f32 / o.fps as f32, t.elapsed().as_secs_f32()); return Ok(()) };
+    let Some(to) = &o.to else { println!("{}", veiled(&veil, o.fps)); println!("кадров: {n}, это {:.1} с; мир прожит за {:.1} с", n as f32 / o.fps as f32, t.elapsed().as_secs_f32()); return Ok(()) };
     let Some((g, mut reel, mut film, _)) = set else { return Err(format!("ролик кончается на кадре {n}, а начать просили с {}", o.frames.from)) };
     while let Some(px) = g.develop(&mut reel)? { film.add(px)?; }
     let file = if one { to.clone() } else { to.join(film::part_name(film::Range { from: o.frames.from, to: n })) };

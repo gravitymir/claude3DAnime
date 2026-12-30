@@ -18,11 +18,13 @@ pub struct Camera {
     /// на кого ещё оглянуться и насколько уже повернулись
     pub glance: Option<(Vec3, f32)>, turned: (Vec3, f32),
     at: Vec3, lift: f32, near: f32,
+    /// в ленте: насколько отъехали вбок и вверх, чтобы детали не закрывали Клода, и куда ещё едем
+    aside: Vec2, goal: Vec2, speed: Vec2, wait: f32,
 }
 
 impl Camera {
     pub fn new(mode: Mode, h: &Hero) -> Camera {
-        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, show: None, glance: None, turned: (Vec3::ZERO, 0.0), at: h.pos, lift: 0.0, near: 1.0 }
+        Camera { mode, yaw: h.face, pitch: 0.42, dist: 30.0, zoom: 1.0, shake: Vec3::ZERO, show: None, glance: None, turned: (Vec3::ZERO, 0.0), at: h.pos, lift: 0.0, near: 1.0, aside: Vec2::ZERO, goal: Vec2::ZERO, speed: Vec2::ZERO, wait: 0.0 }
     }
     pub fn turn(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx; 
@@ -32,6 +34,34 @@ impl Camera {
     pub fn watch(&mut self) { if self.mode == Mode::Behind { self.pitch = 0.78; self.dist = 40.0; } if self.mode == Mode::Board { self.zoom = 1.1; } }
     /// Лента: надписи на плате читаются, а ракурс понемногу меняется туда-сюда. `t` — сколько идёт, `dt` — шаг
     pub fn sway(&mut self, t: f32, dt: f32) { if self.mode == Mode::Behind { const W: f32 = std::f32::consts::TAU / 44.0; self.yaw += (t * W).cos() * 0.6 * W * dt; } }
+    /// Лента: деталь встала между камерой и Клодом — объезжаем её вбок, а если не выходит, поднимаемся.
+    /// `next` — куда он сейчас идёт: туда заглядываем заранее
+    pub fn dodge(&mut self, w: &World, p: Vec3, next: Option<Vec3>, dt: f32) {
+        if self.mode != Mode::Behind { return; }
+        self.wait -= dt;
+        if self.wait <= 0.0 {
+            self.wait = 0.1;
+            let base = Vec2::new(self.yaw, self.pitch) - self.aside;
+            let price = |o: Vec2| {
+                let (yaw, pitch) = (base.x + o.x, base.y + o.y);
+                let back = Vec3::new(-yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos()) * self.dist + Vec3::Y * 4.5;
+                let see = |p: Vec3| w.covered(p, p + back);
+                see(p) * 6.0 + next.map_or(0.0, |n| see(n.with_y(p.y)) * 3.0) + o.x.abs() * 0.5 + o.y * 1.2
+            };
+            // на новое место — только если там заметно лучше, иначе камера дёргалась бы туда-сюда
+            let mut best = (price(self.goal) - 0.25, self.goal);
+            for up in 0..4 { for i in -10..=10 {
+                let o = Vec2::new(i as f32 * 0.15, up as f32 * 0.17);
+                let c = price(o); if c < best.0 { best = (c, o); }
+            } }
+            self.goal = best.1;
+        }
+        // трогается и тормозит мягко
+        const K: f32 = 5.0;
+        self.speed += ((self.goal - self.aside) * K * K - self.speed * 2.0 * K) * dt;
+        let d = self.speed * dt;
+        self.aside += d; self.yaw += d.x; self.pitch += d.y;
+    }
     pub fn wheel(&mut self, k: f32) {
         if self.mode == Mode::Board { self.zoom = (self.zoom * 0.9f32.powf(k)).clamp(0.25, 1.8); }
         else { self.dist = (self.dist * 0.9f32.powf(k)).clamp(12.0, 90.0); }
@@ -100,4 +130,36 @@ impl Camera {
     pub fn skip(&mut self) { if let Some((s, t)) = &mut self.show { if *t > 2.0 { s.sec = s.sec.min(*t + 1.1); } } }
     /// Встать сразу на место, без плавного подъезда (для снимков)
     pub fn settle(&mut self, w: &World, h: &Actor) { let s = self.show.take(); for _ in 0..120 { self.view(w, h, 1.0, 0.1); } self.show = s; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{hero::tests::pins, models::Kind};
+
+    /// Клод стоит за рядом штырьков: камера объезжает их плавно и потом стоит на месте
+    #[test]
+    fn camera_goes_around_the_pins() {
+        let w = pins(); let h = Hero::new(Kind::Clawd, Vec3::new(0.0, 0.0, 12.0));
+        let mut c = Camera::new(Mode::Behind, &h); c.watch(); c.yaw = 0.0;
+        let seen = |c: &Camera| { let k = c.pitch.cos(); w.covered(h.pos, h.pos + Vec3::new(-c.yaw.sin() * k, c.pitch.sin(), -c.yaw.cos() * k) * c.dist + Vec3::Y * 4.5) };
+        assert!(seen(&c) > 0.15, "{}", seen(&c));
+        for _ in 0..360 { let was = (c.yaw, c.pitch); c.dodge(&w, h.pos, None, 1.0 / 120.0); assert!((c.yaw - was.0).hypot(c.pitch - was.1) < 0.02); }
+        assert!(seen(&c) < 0.1, "{}", seen(&c));
+        let was = c.yaw;
+        for _ in 0..240 { c.dodge(&w, h.pos, None, 1.0 / 120.0); }
+        assert!((c.yaw - was).abs() < 0.02, "{was} {}", c.yaw);
+    }
+    /// На пустом месте камера не отвлекается, а отъехав — возвращается
+    #[test]
+    fn camera_comes_back_when_the_view_is_clear() {
+        let w = pins(); let h = Hero::new(Kind::Clawd, Vec3::new(0.0, 0.0, -30.0));
+        let mut c = Camera::new(Mode::Behind, &h); c.watch(); c.yaw = 0.0;
+        for _ in 0..240 { c.dodge(&w, h.pos, None, 1.0 / 120.0); }
+        assert_eq!(c.yaw, 0.0);
+        for _ in 0..360 { c.dodge(&w, Vec3::new(0.0, 0.0, 12.0), None, 1.0 / 120.0); }
+        assert!(c.aside.length() > 0.1);
+        for _ in 0..600 { c.dodge(&w, h.pos, None, 1.0 / 120.0); }
+        assert!(c.yaw.abs() < 0.2, "{}", c.yaw);
+    }
 }
