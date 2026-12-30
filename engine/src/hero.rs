@@ -28,6 +28,12 @@ pub struct Hero {
     arms: f32, arms_t: f32,
     /// жмурится, машет руками — реакция на чужую работу
     pub squint: bool, pub scared: bool,
+    /// в сценке: руки вверх, куда смотреть, дремлет
+    pub raise: f32, /** 1 — виден, 0 — растаял; во сколько раз вытянут вверх */ pub fade: f32, pub tall: f32,
+    /// машет одной рукой
+    pub wave: bool, waved: f32,
+    /// глаза стали большими от удивления
+    pub wide: bool, widened: f32, pub shades: f32, pub gaze: Option<Vec2>, pub doze: bool,
     /// читает письмо: взгляд вниз, водит глазами по строчкам
     pub reads: bool,
     tool: Option<Tool>, hold: f32, working: bool, spin: f32,
@@ -58,7 +64,7 @@ impl Hero {
     }
     pub fn new(kind: Kind, pos: Vec3) -> Hero {
         Hero { kind, pos, face: 0.6, vel: Vec3::ZERO, ground: true, pre: 0.0, jump_h: 0.0,
-            sq: 1.0, sq_v: 0.0, crouch: 0.0, phase: 0.0, t: 0.0, blink: 0.0, next_blink: 1.5, closed: 0.0, look: Vec2::ZERO, look_t: Vec2::ZERO, arms: 0.0, arms_t: 0.0, squint: false, scared: false, reads: false, tool: None, hold: 0.0, working: false, spin: 0.0, meter: Vec3::ZERO, read: "0.00",
+            sq: 1.0, sq_v: 0.0, crouch: 0.0, phase: 0.0, t: 0.0, blink: 0.0, next_blink: 1.5, closed: 0.0, look: Vec2::ZERO, look_t: Vec2::ZERO, arms: 0.0, arms_t: 0.0, squint: false, scared: false, reads: false, raise: 0.0, fade: 1.0, tall: 1.0, wave: false, waved: 0.0, wide: false, widened: 0.0, shades: 0.0, gaze: None, doze: false, tool: None, hold: 0.0, working: false, spin: 0.0, meter: Vec3::ZERO, read: "0.00",
             rng: 0x2f6e2b1 + kind as u32 * 7919 }
     }
 
@@ -82,7 +88,7 @@ impl Hero {
         let swap = self.tool.is_some() && want.tool != self.tool && self.hold > 0.05;
         self.working = want.tool.is_some() && self.ground && !swap;
         if self.working { self.tool = want.tool; }
-        if self.working && self.tool == Some(Tool::Meter) && (self.hold < 0.05 || self.meter.distance(self.pos) > 10.0) {
+        if self.working && matches!(self.tool, Some(Tool::Meter | Tool::Scope)) && (self.hold < 0.05 || self.meter.distance(self.pos) > 10.0) {
             let side = Vec3::new(-self.face.cos(), 0.0, self.face.sin()) * 6.5;               // прибор ставит справа, на то, что там есть
             let p = self.pos + side; self.meter = p.with_y(w.floor(p.x, p.z, 1.6, f32::MAX));
         }
@@ -141,8 +147,11 @@ impl Hero {
 
         if self.t > self.next_blink { self.blink = 0.13; self.next_blink = self.t + 2.0 + self.rand() * 3.5; }
         self.blink -= dt;
-        self.closed = lerp(self.closed, (self.blink > 0.0 || self.squint) as u8 as f32, dt * 30.0);
+        self.closed = lerp(self.closed, (self.blink > 0.0 || self.squint || self.doze) as u8 as f32, dt * 30.0);
         if self.scared { self.arms_t = 0.75 + 0.25 * (self.t * 24.0).sin(); }
+        self.arms_t = self.arms_t.max(self.raise); if let Some(g) = self.gaze { self.look_t = g; }
+        self.widened = lerp(self.widened, self.wide as u8 as f32, dt * 14.0);
+        self.waved = lerp(self.waved, self.wave as u8 as f32, dt * 12.0);
         self.hold = lerp(self.hold, self.working as u8 as f32, dt * if self.tool == Some(Tool::Jack) { 6.0 } else if self.working { 14.0 } else { 9.0 });
         if !self.working && self.hold < 0.02 { self.tool = None; }
         self.spin = (self.spin + dt * 55.0) % std::f32::consts::TAU;
@@ -164,6 +173,8 @@ impl Hero {
     pub fn launch(&mut self, v: Vec3) { self.vel = v; self.ground = false; self.pre = 0.0; self.sq_v += 7.0; }
     /// Подбросило: ход сохраняется
     pub fn bump(&mut self, up: f32) { self.vel.y = up; self.ground = false; self.pre = 0.0; self.sq_v += 5.0; }
+    /// Тело сжалось (минус) или вытянулось
+    pub fn kick(&mut self, v: f32) { self.sq_v += v; }
     pub fn land(&mut self) { self.ground = true; self.sq_v -= 6.0; self.arms_t = 0.0; }
     pub fn grounded(&self) -> bool { self.ground }
 
@@ -181,9 +192,9 @@ impl Hero {
     pub fn draw(&self, out: &mut Mesh, glass: &mut Mesh, body: bool) {
         let s = (1.0 + (self.sq - 1.0) * JELLY) * (1.0 - self.crouch * 0.06);
         let root = Mat4::from_translation(self.pos) * Mat4::from_rotation_y(self.face)
-            * Mat4::from_scale(Vec3::new(1.0 / s.sqrt(), s, 1.0 / s.sqrt()));
+            * Mat4::from_scale(Vec3::new(1.0 / s.sqrt(), s, 1.0 / s.sqrt()) * Vec3::new(self.fade, self.fade * self.tall, self.fade).max(Vec3::splat(0.001)));
         let pose = Pose { run: (Vec2::new(self.vel.x, self.vel.z).length() / 5.0).min(1.0), phase: self.phase,
-            ground: self.ground, crouch: self.crouch, closed: self.closed, look: self.look, arms_up: self.arms, tool: self.tool, hold: self.hold, spin: self.spin, meter: self.meter, read: self.read };
+            ground: self.ground, crouch: self.crouch, closed: self.closed, look: self.look, arms_up: self.arms, wave: self.waved, wide: self.widened, shades: self.shades, t: self.t, tool: self.tool, hold: self.hold, spin: self.spin, meter: self.meter, read: self.read };
         let jolt = if self.lift() > 1.0 { (self.spin * 2.0).sin().abs() * 0.5 } else { 0.0 };
         if body { models::draw(self.kind, out, Mat4::from_translation(Vec3::Y * (self.lift() + jolt)) * root, &pose); }
         if self.kind == Kind::Clawd { models::tool(out, glass, root, &pose, body); }

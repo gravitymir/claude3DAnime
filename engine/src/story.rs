@@ -10,7 +10,7 @@ pub enum Lang { Ru, En }
 impl Lang {
     pub fn code(self) -> &'static str { match self { Lang::Ru => "ru", Lang::En => "en" } }
     pub fn other(self) -> Lang { match self { Lang::Ru => Lang::En, Lang::En => Lang::Ru } }
-    fn pick(self, ru: &'static str, en: &'static str) -> &'static str { match self { Lang::Ru => ru, Lang::En => en } }
+    pub fn pick(self, ru: &'static str, en: &'static str) -> &'static str { match self { Lang::Ru => ru, Lang::En => en } }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,7 +26,7 @@ const KINDS: [(Kind, &str, &str, &str, u32, f32); 10] = [
 ];
 
 #[derive(Clone, Debug)]
-pub struct Event { pub t: i64, pub kind: Kind, pub text: String, pub hash: String, from: String, who: String, pub board: Option<String>, nums: [String; 3] }
+pub struct Event { pub t: i64, pub kind: Kind, pub text: String, /** ответ на вопрос Клода */ pub asked: bool, pub hash: String, from: String, who: String, pub board: Option<String>, nums: [String; 3] }
 
 /// Что отобрать и как быстро показывать. `fit` — уложить всё в столько секунд (0 — как получится)
 #[derive(Clone)]
@@ -132,7 +132,7 @@ impl Story {
             if text.is_empty() && kind == Edit { text = str(&e["file"]); }
             let who = j["sessions"][&session]["title"].as_str().map_or_else(|| if session.is_empty() { "git".into() } else { session.chars().take(8).collect() }, clean);
             let num = |k: &str| match &e[k] { Value::Null => String::new(), v => v.to_string() };
-            events.push(Event { t, kind, text, hash: str(&e["hash"]), from: clean(&str(&e["from"])), who, board: e["board"].as_str().map(Into::into),
+            events.push(Event { t, kind, text, asked: !e["asked"].is_null(), hash: str(&e["hash"]), from: clean(&str(&e["from"])), who, board: e["board"].as_str().map(Into::into),
                 nums: [num("tracks"), num("vias"), num("seconds")] });
         }
         if events.is_empty() { return Err("в ленте не осталось событий: проверьте --from, --to, --kinds".into()); }
@@ -239,7 +239,7 @@ impl Story {
         let l = self.lang;
         let k = KINDS.iter().find(|k| k.0 == e.kind).unwrap();
         let mut head = l.pick(k.2, k.3).to_string();
-        if e.kind == Peer { head += &format!(" «{}»", self.tr(&e.from)); }
+        if e.kind == Peer { head += &if l == Lang::Ru { format!(" «{}»", self.tr(&e.from)) } else { format!(" \"{}\"", self.tr(&e.from)) }; }
         let mut meta = format!("{} · {}", self.stamp(e.t), self.tr(&e.who));
         if let Some(b) = &e.board { meta += &format!(" · {} {b}", l.pick("плата", "board")); }
         let text = match e.kind {

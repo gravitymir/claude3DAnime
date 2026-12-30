@@ -7,7 +7,7 @@ use std::f32::consts::PI;
 pub enum Kind { Clawd, Octo, Brain }
 
 impl Kind {
-    pub fn name(self) -> &'static str { match self { Kind::Clawd => "Клод", Kind::Octo => "Осьминожек", Kind::Brain => "Мозг" } }
+    pub fn name(self, l: crate::story::Lang) -> &'static str { match self { Kind::Clawd => l.pick("Клод", "Clawd"), Kind::Octo => l.pick("Осьминожек", "Octo"), Kind::Brain => l.pick("Мозг", "Brain") } }
     /// Выше макушки: здесь висят реплики
     pub fn head(self) -> f32 { match self { Kind::Clawd => 7.2, Kind::Octo => 9.0, Kind::Brain => 7.6 } }
     /// Высота глаз над ступнями и насколько лицо впереди середины
@@ -20,6 +20,8 @@ pub struct Pose {
     pub closed: f32,           // 0 — глаза открыты, 1 — закрыты
     pub look: Vec2,
     pub arms_up: f32,
+    /// насколько поднята машущая рука; время — для взмахов
+    pub wave: f32, pub wide: f32, /** тёмные очки: 1 — надеты */ pub shades: f32, pub t: f32,
     /// инструмент в руках и насколько уже поднят (0…1), `spin` — поворот диска
     pub tool: Option<Tool>, pub hold: f32, pub spin: f32,
     /// где стоит мультиметр и что показывает
@@ -27,7 +29,7 @@ pub struct Pose {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tool { Weld, Grind, Solder, Jack, Meter, Ext }
+pub enum Tool { Weld, Grind, Solder, Jack, Meter, Ext, Wipe, Scope }
 /// На какой высоте Клод стоит на отбойном молотке
 pub const JACK: f32 = 21.0;
 /// Насколько рабочая точка впереди героя
@@ -50,7 +52,7 @@ fn flat(o: &mut Mesh, m: Mat4, r: [f32; 4], z: f32, i: f32, c: u32) {
     bx(o, m, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, z + 0.08 + i * 0.04], [r[2], r[3], 0.16], c, PAINT);
 }
 /// Полоски из строк '#', сверху вниз: (x, y, ширина) в клетках, низ — y = 0
-fn runs(rows: &[&str], mut f: impl FnMut(f32, f32, f32)) {
+pub fn runs(rows: &[&str], mut f: impl FnMut(f32, f32, f32)) {
     for (r, row) in rows.iter().enumerate() {
         let (b, y) = (row.as_bytes(), (rows.len() - 1 - r) as f32);
         let mut k = 0;
@@ -88,18 +90,30 @@ pub fn draw(kind: Kind, o: &mut Mesh, root: Mat4, p: &Pose) {
     if arm > 0.0 {
         let (d, y0, c) = if kind == Kind::Clawd { ([1.0, 1.5, 3.0], 1.75, 0xd97757) } else { ([0.9, 1.3, 2.0], 1.6, 0xf08aa6) };
         for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
-            let (u, wave) = (p.arms_up, p.run * (p.phase + i as f32 * PI).sin() * 0.18 + if p.ground { 0.0 } else { 0.5 });
+            let hi = if i == 1 { p.wave } else { 0.0 };
+            let (u, wave) = (p.arms_up.max(hi * 0.35), hi * (3.0 + (p.t * 14.0).sin() * 1.1) + p.run * (p.phase + i as f32 * PI).sin() * 0.18 + if p.ground { 0.0 } else { 0.5 });
             let h = if p.tool.is_some() { p.hold } else { 0.0 };                     // руки вперёд, к инструменту
             let (side, lift) = if p.tool == Some(Tool::Jack) { (0.0, 0.6) } else { (1.9, 0.0) };      // на молотке держится за рукояти по бокам
             bx(o, m, [s * (arm + (2.3 - arm) * u - side * h), (y0 + wave) * (1.0 - u) + (body_h + 0.45) * u + lift * h, 2.4 * h], d, c, SKIN);
         }
     }
     let open = 1.0 - p.closed;
+    if p.shades > 0.02 {
+        // съезжают сверху на глаза
+        let (x, y, z, w) = match kind { Kind::Clawd => (1.9, 2.5, 2.05, 8.1), Kind::Octo => (1.45, 3.65, 1.95, 7.4), Kind::Brain => (1.55, 2.45, 2.75, 9.8) };
+        let g = m * at(0.0, y + (1.0 - p.shades) * 4.0, z + 0.22) * Mat4::from_scale(Vec3::splat(0.4 + 0.6 * p.shades));
+        let (k, r) = ([0.1, 0.15, 0.0, 0.0], z + 0.5);
+        bx(o, g, [0.0, 0.72, 0.0], [w, 0.5, 0.3], 0x0e0e12, k);
+        for s in [-1.0, 1.0] {
+            bx(o, g, [s * x, 0.0, 0.0], [2.5, 1.7, 0.3], 0x0e0e12, k); bx(o, g, [s * x - 0.6, 0.35, 0.17], [0.55, 0.45, 0.06], 0xc3ced8, PAINT);
+            bx(o, g, [s * (w * 0.5 + 0.1), 0.72, -r * 0.5], [0.22, 0.4, r], 0x0e0e12, k);
+        }
+    }
     match kind {
         Kind::Clawd => {
             bx(o, m, [0.0, 2.5, 0.0], [8.0, 5.0, 4.0], 0xd97757, SKIN);
             for s in [-1.0, 1.0] {
-                bx(o, m, [s * 1.9 + p.look.x * 0.75, 2.4 + p.look.y * 0.6, 2.03], [1.35 - 0.75 * open, 0.28 + 1.02 * open, 0.12], 0x1c1412, [0.0, 0.35, 0.0, 0.0]);
+                bx(o, m, [s * 1.9 + p.look.x * 0.75, 2.4 + p.look.y * 0.6, 2.03], [(1.35 - 0.75 * open) * (1.0 + 1.1 * p.wide), (0.28 + 1.02 * open) * (1.0 + 0.75 * p.wide), 0.12], 0x1c1412, [0.0, 0.35, 0.0, 0.0]);
             }
         }
         Kind::Octo => {
@@ -201,6 +215,27 @@ pub fn tool(o: &mut Mesh, glass: &mut Mesh, root: Mat4, p: &Pose, face: bool) {
             bx(o, g, [0.0, 0.6, 0.0], [1.1, 5.0, 1.1], 0xb9bec6, STEEL);
             bx(o, g, [0.0, -2.2, 0.0], [0.6, 0.8, 0.6], 0xb9bec6, STEEL);
         }
+        Tool::Scope => {
+            // прибор с экраном стоит на плате, в руке один щуп
+            let q = m * at(if face { 1.6 } else { 1.2 }, 1.9, 3.6) * Mat4::from_rotation_y(-0.4) * Mat4::from_rotation_x(0.42) * Mat4::from_scale(Vec3::splat(k * size.max(0.75)));
+            bx(o, q, [0.0, 0.0, 0.3], [0.6, 0.6, 2.4], 0x2f6db0, SKIN);
+            bx(o, q, [0.0, 0.0, 2.3], [0.14, 0.14, 1.8], 0xdfe3e8, STEEL);
+            let (a, b) = (p.meter + Vec3::Y * 0.8, q.transform_point3(Vec3::new(0.0, 0.0, -0.9)));
+            for i in 0..22 {
+                let t = (i as f32 + 0.5) / 22.0; let v = a.lerp(b, t) - Vec3::Y * (t * PI).sin() * 1.1;
+                bx(o, Mat4::from_translation(v.with_y(v.y.max(p.meter.y + 0.1))), [0.0; 3], [0.24 * k; 3], 0x1d1f24, SKIN);
+            }
+            let (_, turn, _) = root.to_scale_rotation_translation();
+            let d = Mat4::from_translation(p.meter) * Mat4::from_quat(turn) * Mat4::from_scale(Vec3::splat(1.2 * k));
+            bx(o, d, [0.0, 2.1, 0.0], [6.0, 4.0, 2.4], 0xd9dde2, SKIN);
+            bx(o, d, [0.0, 4.4, 0.0], [2.4, 0.4, 0.5], 0x1d1f24, DARK);
+            for z in [0.0, PI] {
+                let f = d * Mat4::from_rotation_y(z);
+                bx(o, f, [-0.8, 2.2, 1.22], [3.8, 2.9, 0.1], 0x0c2016, DARK);
+                crate::scope::trace(o, f * at(-0.8, 2.2, 1.3), crate::scope::Sig::Tone, (3.4, 2.0), p.t, 0.14, 24);
+                for (y, c) in [(3.2, 0xd97757), (2.2, 0x2a2d33), (1.2, 0x2a2d33)] { bx(o, f, [2.1, y, 1.25], [0.7, 0.7, 0.3], c, SKIN); }
+            }
+        }
         Tool::Meter => {
             for (s, c) in [(1.0f32, 0xd8262e), (-1.0, 0x1d1f24)] {
                 let w = if face { 2.3 } else { 1.7 };
@@ -224,6 +259,13 @@ pub fn tool(o: &mut Mesh, glass: &mut Mesh, root: Mat4, p: &Pose, face: bool) {
                 digits(o, f * at(0.0, 2.7, 0.58), p.read, 0.42, 0x8dff9a);
                 bx(o, f, [0.0, 1.1, 0.55], [1.0, 1.0, 0.3], 0x2a2d33, DARK);
             }
+        }
+        Tool::Wipe => {
+            // мокрая тряпочка ходит туда-сюда по плате, край отстаёт
+            let (s, c) = (p.t * 11.0).sin_cos();
+            let g = root * at(s * 1.9, 0.12, if face { 4.6 } else { 6.0 } + c.abs() * 0.4) * Mat4::from_rotation_y(-s * 0.35) * Mat4::from_scale(Vec3::splat(k.max(0.01)));
+            for i in 0..5 { let q = i as f32; bx(o, g, [(q - 2.0) * 0.62 - c * 0.12 * q, 0.08 + (p.t * 11.0 + q * 1.3).sin().abs() * 0.16, 0.0], [0.64, 0.16, 2.3], if i % 2 == 0 { 0x4fc3e8 } else { 0xf4f4f4 }, SKIN); }
+            bx(o, g, [0.0, 0.42, -0.4], [1.3, 0.5, 1.1], 0x4fc3e8, SKIN);
         }
         Tool::Ext => {
             let g = m * at(if face { 0.0 } else { -1.3 }, if face { 1.9 } else { 0.9 }, if face { 3.6 } else { 4.6 }) * Mat4::from_scale(Vec3::splat(k * size));

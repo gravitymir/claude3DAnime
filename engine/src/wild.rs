@@ -47,7 +47,7 @@ impl Wild {
         self.t += dt; let t = self.t;
         let foxes: Vec<Vec2> = self.all.iter().filter(|a| a.kind == Beast::Fox).map(|a| v2(a.pos)).collect();
         // страшные инструменты: искры, дуга, грохот
-        let noise = work.filter(|k| !matches!(k.tool, Tool::Meter | Tool::Solder)).map(|k| v2(k.at));
+        let noise = work.filter(|k| !matches!(k.tool, Tool::Meter | Tool::Solder | Tool::Wipe | Tool::Scope)).map(|k| v2(k.at));
         for i in 0..self.all.len() {
             let (r1, r2) = (self.rand(), self.rand());
             let a = &mut self.all[i]; let p = v2(a.pos); let hare = a.kind == Beast::Hare;

@@ -26,6 +26,8 @@ pub struct Live {
     pub shade: u32,
     pub glow: Mesh,
     pub lamp: (Vec3, Vec3),
+    /// насколько сварка засветила всю сцену
+    pub wash: f32,
     pub mood: Mood,
 }
 
@@ -247,7 +249,7 @@ impl Gpu {
         let near = Mat4::orthographic_rh(-r, r, -r, r, 1.0, 420.0) * Mat4::look_at_rh(view.focus + sun * 200.0, view.focus, Vec3::Y);
         self.queue.write_buffer(&self.ubuf, 0, bytemuck::bytes_of(&Uniforms { vp: view.vp, inv: view.vp.inverse(), light: self.light, near, wide: self.far,
             cam: [view.cam.x, view.cam.y, view.cam.z, if self.forest { 1.5 } else { 1.0 }], sun: self.sun,
-            lamp: live.lamp.0.extend(0.0).into(), tint: live.lamp.1.extend(if live.lamp.1.length() > 0.01 { 1.0 } else { 0.0 }).into(),
+            lamp: live.lamp.0.extend(live.wash).into(), tint: live.lamp.1.extend(if live.lamp.1.length() > 0.01 { 1.0 } else { 0.0 }).into(),
             life: [live.mood.lake.x, live.mood.lake.y, live.mood.green, live.mood.night], lamps: live.mood.lamps }));
         for (buf, data, usage) in [(&mut self.dyn_v, bytemuck::cast_slice::<_, u8>(&live.solid.v), wgpu::BufferUsages::VERTEX),
                                    (&mut self.dyn_i, bytemuck::cast_slice::<_, u8>(&live.solid.i), wgpu::BufferUsages::INDEX),

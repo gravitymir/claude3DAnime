@@ -1,5 +1,5 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod act; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod guest; mod hero; mod hud; mod land; mod models; mod pace; mod parcel; mod quest; mod story; mod text; mod wild; mod world;
+mod act; mod brain; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod guest; mod hero; mod hud; mod jump; mod land; mod models; mod pace; mod parcel; mod quest; mod scope; mod story; mod text; mod wild; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
@@ -14,8 +14,8 @@ use world::World;
 
 const DT: f32 = 1.0 / 120.0;
 /// Клавиша, имя в --keys, инструмент
-const TOOLS: [(KeyCode, &str, Tool); 6] = [(KeyCode::Digit1, "weld", Tool::Weld), (KeyCode::Digit2, "grind", Tool::Grind), (KeyCode::Digit3, "solder", Tool::Solder),
-    (KeyCode::Digit4, "jack", Tool::Jack), (KeyCode::Digit5, "meter", Tool::Meter), (KeyCode::Digit6, "ext", Tool::Ext)];
+const TOOLS: [(KeyCode, &str, Tool); 8] = [(KeyCode::Digit1, "weld", Tool::Weld), (KeyCode::Digit2, "grind", Tool::Grind), (KeyCode::Digit3, "solder", Tool::Solder),
+    (KeyCode::Digit4, "jack", Tool::Jack), (KeyCode::Digit5, "meter", Tool::Meter), (KeyCode::Digit6, "ext", Tool::Ext), (KeyCode::Digit7, "wipe", Tool::Wipe), (KeyCode::Digit8, "scope", Tool::Scope)];
 
 /// Плашка внизу и строка вверху
 type Hud = Option<(Option<hud::Caption>, Option<hud::Top>)>;
@@ -79,7 +79,7 @@ impl Sim {
             self.cast.auto = self.story.is_some() && self.hands <= 0.0;
             if self.cast.auto { self.cam.sway(self.time, DT); }
             self.cast.guests.yaw = self.cam.yaw;
-            self.cast.guests.lang = self.story.as_ref().map(|s| s.lang).or(self.quest.as_ref().map(|q| q.lang)).unwrap_or(Lang::Ru);
+            self.cast.guests.lang = self.story.as_ref().map(|s| s.lang).or(self.quest.as_ref().map(|q| q.lang)).unwrap_or(Lang::En);
             self.tell();
             self.cast.step(&self.world, want, DT);
             let seen: Vec<_> = self.cast.all.iter().map(|a| wild::Seen { pos: a.hero.pos, foot: a.seat != cast::Seat::Riding, clawd: a.hero.kind == models::Kind::Clawd }).collect();
@@ -131,7 +131,7 @@ struct App { sim: Sim, fixed: Option<f32>,  backends: wgpu::Backends, screen: Op
 
 impl App {
     fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let attr = Window::default_attributes().with_title("Клод на плате").with_inner_size(PhysicalSize::new(1280, 720));
+        let attr = Window::default_attributes().with_title("Clawd on the board").with_inner_size(PhysicalSize::new(1280, 720));
         let window = Arc::new(el.create_window(attr).map_err(|e| e.to_string())?);
         let inst = gpu::instance(self.backends);
         let surface = inst.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -167,7 +167,9 @@ impl App {
         if self.fps.1.elapsed().as_secs_f32() > 1.0 {
             let v = self.fps.0 as f32 / self.fps.1.elapsed().as_secs_f32();
             let tape = self.sim.story.as_ref().map_or(String::new(), |s| { let p = s.progress(); format!("{}/{} · ", p.0, p.1) });
-            s.window.set_title(&format!("{tape}{} · {v:.0} к/с · чёткость {:.0}% · Tab герой, F слезть/сесть, 1–6 инструменты, V камера", self.sim.cast.me().hero.kind.name(), s.pace.scale * 100.0));
+            let l = self.sim.cast.guests.lang; let (who, sharp) = (self.sim.cast.me().hero.kind.name(l), s.pace.scale * 100.0);
+            s.window.set_title(&if l == Lang::Ru { format!("{tape}{who} · {v:.0} к/с · чёткость {sharp:.0}% · Tab герой, F слезть/сесть, 1–8 инструменты, V камера") }
+                else { format!("{tape}{who} · {v:.0} fps · sharpness {sharp:.0}% · Tab hero, F get off/on, 1–8 tools, V camera") });
             self.fps = (0, Instant::now());
         }
         use wgpu::CurrentSurfaceTexture as T;
@@ -366,7 +368,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let (mut board, mut shot, mut script, mut size, mut mode, mut bench) = (None, None, String::new(), (1280, 720), Mode::Behind, 0u32);
     let (mut fixed, mut place, mut start, mut done) = (None, None, None, None);
     let mut backends = wgpu::Backends::VULKAN;
-    let (mut tape, mut opts, mut lang, mut missing) = (None, story::Opts::default(), Lang::Ru, None);
+    let (mut tape, mut opts, mut lang, mut missing) = (None, story::Opts::default(), Lang::En, None);
     let (mut film, mut frames, mut fps, mut seconds, mut length, mut join) = (None, film::Range::default(), 60u32, None, false, None);
     let mut args = args.into_iter().peekable();
     while let Some(a) = args.next() {
@@ -449,7 +451,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     if shot.is_some() || bench > 0 {
         let ad = gpu::adapter(&gpu::instance(backends), None)?;
         let i = ad.get_info();
-        println!("{} через {}; {} в {:.1}", i.name, i.backend, sim.cast.me().hero.kind.name(), sim.cast.me().hero.pos);
+        println!("{} через {}; {} в {:.1}", i.name, i.backend, sim.cast.me().hero.kind.name(lang), sim.cast.me().hero.pos);
         if let Some(s) = &sim.story { let p = s.progress(); println!("событие {} из {}, {:.0} с{}", p.0, p.1, s.time(), if s.done() { ", лента кончилась" } else { "" }); }
         let mut g = gpu::Gpu::new(&ad, wgpu::TextureFormat::Rgba8UnormSrgb, size, &sim.world)?;
         g.resize(size, fixed.unwrap_or(1.0));
@@ -467,12 +469,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         return Ok(());
     }
-    if sim.story.is_some() { println!("лента: L — русский или английский, H — убрать надписи; начните управлять — герой ваш, через 4 с без клавиш он снова сам"); }
-    println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть, G — позвать гостя,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка, 3 — паяльник, 4 — отбойный молоток, 5 — мультиметр, 6 — огнетушитель;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
+    if lang == Lang::Ru {
+        if sim.story.is_some() { println!("лента: L — русский или английский, H — убрать надписи; начните управлять — герой ваш, через 4 с без клавиш он снова сам"); }
+        println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть, G — позвать гостя,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка, 3 — паяльник, 4 — отбойный молоток, 5 — мультиметр, 6 — огнетушитель, 7 — тряпочка, 8 — осциллограф;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
+    } else {
+        if sim.story.is_some() { println!("story: L — Russian or English, H — hide captions; start steering and the hero is yours, 4 s without keys and he is on his own again"); }
+        println!("Tab — next hero, F — get off the cloud or call it back, G — call a guest,\non a cloud Space — up, C — down;\nClawd: hold 1 — welder, 2 — grinder, 3 — soldering iron, 4 — jackhammer, 5 — multimeter, 6 — extinguisher, 7 — rag, 8 — oscilloscope;\nWASD/arrows — walk, Shift — run, Space — jump (with Shift — high), C — crouch,\nQ/E or mouse drag — turn the camera, wheel — closer/farther, V — switch camera, F11 — full screen, Esc — quit");
+    }
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = App { sim, fixed, backends, screen: None, last: Instant::now(), fps: (0, Instant::now()), drag: false, mouse: None, err: None };
     el.run_app(&mut app).map_err(|e| e.to_string())?;
-    if app.err.is_none() { let h = &app.sim.cast.me().hero; println!("{} остановился в {:.1}", h.kind.name(), h.pos); }
+    if app.err.is_none() { let h = &app.sim.cast.me().hero; println!("{} остановился в {:.1}", h.kind.name(lang), h.pos); }
     app.err.map_or(Ok(()), Err)
 }
 

@@ -125,6 +125,10 @@ fn tone(x: vec3f) -> vec3f {
   let fe = f0 + (max(vec3f(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
   o += env * fe * mix(1.0, 0.55 + 0.45 * lit, metal);
   o += c.rgb * f.mat.z;
+  if (u.lamp.w > 0.0) {                                  // сварка засвечивает всю сцену, вдали слабее
+    let w = u.lamp.w * (0.45 + 0.55 / (1.0 + distance(u.lamp.xyz, f.wpos) * 0.02));
+    o = o * (1.0 + 0.5 * w) + (c.rgb * 0.5 + 0.06) * vec3f(0.62, 0.80, 1.15) * w;
+  }
   let q = u.lamp.xyz - f.wpos; let d2 = dot(q, q);
   if (d2 < 3600.0 && u.tint.w > 0.0) {                  // дуга освещает всё вокруг
     let e = normalize(q); let near = 26.0 / (d2 + 9.0) * (1.0 - d2 / 3600.0);

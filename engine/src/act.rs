@@ -1,18 +1,18 @@
 //! Игра по ленте: какое событие — какая сценка. Поручения Клоду, идея Мозга, пачка с коммитом и сейф осьминожка.
-use crate::{cast::{facing, Cast, Seat}, fx::halo, models::{hex, Tool}, story::{part_in, Event, Kind, Lang}, text, world::{Mesh, World}};
+use crate::{brain::{answer, pop, Beam, Gift, Idle, Mime, Reply, Way}, cast::{facing, Cast, Seat}, jump::Jump, models::{hex, Tool}, scope::Sig, story::{part_in, Event, Kind, Lang}, text, world::{Mesh, World}};
 use glam::{Mat4, Vec2, Vec3};
 
 /// Поручение: добежать до места и поработать там, глядя на деталь
 #[derive(Clone, Copy, Debug)]
-pub struct Order { pub to: Vec3, pub face: Vec3, pub tool: Option<Tool>, pub left: f32, pub limit: f32, stuck: (f32, f32), side: f32 }
+pub struct Order { pub to: Vec3, pub face: Vec3, pub tool: Option<Tool>, pub left: f32, pub limit: f32, stuck: (f32, f32), side: f32, there: bool }
 impl Order {
-    fn new((to, face): (Vec3, Vec3), tool: Option<Tool>, left: f32) -> Order { Order { to, face, tool, left, limit: 7.0, stuck: (f32::MAX, 0.0), side: 1.0 } }
+    pub fn new((to, face): (Vec3, Vec3), tool: Option<Tool>, left: f32) -> Order { Order { to, face, tool, left, limit: 7.0, stuck: (f32::MAX, 0.0), side: 1.0, there: false } }
     /// Куда бежать из `p`; `None` — уже на месте. Второе — пора прыгать.
     pub fn way(&mut self, p: Vec3, dt: f32) -> Option<(Vec2, bool)> {
         self.limit -= dt;
         let d = Vec2::new(self.to.x - p.x, self.to.z - p.z);
         let l = d.length();
-        if l < 1.0 || self.limit < self.left { return None; }
+        if self.there || l < 1.0 || self.limit < self.left { self.there = true; return None; }
         // не приближается — прыгает, а потом обходит то одной, то другой стороной
         if l < self.stuck.0 - 0.5 { self.stuck = (l, 0.0); } else { self.stuck.1 += dt; }
         let (n, s) = (d / l, self.stuck.1);
@@ -22,18 +22,51 @@ impl Order {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum At { Hands(f32), Air(f32, Vec3), Octo, Safe(f32) }
+enum At { Hands(f32), Air(f32, Toss), Octo, Safe(f32) }
+/// Бросок: откуда, насколько выше прямой, сколько секунд, сколько оборотов
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Toss { from: Vec3, up: f32, sec: f32, turns: f32 }
 struct Pack { hash: String, at: At }
 
 /// Письмо от другой сессии: прилетает конвертом, Клод разворачивает и читает
 pub struct Mail { t: f32, sec: f32, from: Vec3, word: &'static str }
 const POST: f32 = 0.8;
+impl Toss {
+    /// Дуга выше всех деталей по пути, чем дальше — тем круче
+    fn new(w: &World, from: Vec3, to: Vec3) -> Toss {
+        let d = (to - from).with_y(0.0).length();
+        let up = (2..24).map(|i| { let k = i as f32 / 25.0; let p = from.lerp(to, k); (w.height(p.x, p.z) + 3.0 - p.y) / (4.0 * k * (1.0 - k)) }).fold((d * 0.3).max(6.0), f32::max);
+        Toss { from, up, sec: 0.55 + up.sqrt() * 0.12 + d / 60.0, turns: (d / 25.0).round().max(1.0) }
+    }
+}
+/// Пачка кода: семь листов с цветными строками под красной резинкой; `t` — листы ещё слетаются
+fn sheets(o: &mut Mesh, m: Mat4, t: f32) {
+    const INK: [u32; 6] = [0xd97757, 0x5b8def, 0x3fa46a, 0xa55ec9, 0xd4a72c, 0x8a90b0];
+    let (w, d, h) = (3.6, 2.6, 0.17);
+    let mut cube = |m: Mat4, p: Vec3, s: Vec3, c, glow| o.cube(m * Mat4::from_translation(p) * Mat4::from_scale(s), hex(c), [0.0, 0.8, glow, 0.0]);
+    for i in 0..7 {
+        let k = (t - i as f32 * 0.09) / 0.36; if k <= 0.0 { continue; }
+        let (far, side) = ((1.0 - k.min(1.0)).powi(3), if i % 2 == 0 { -1.0 } else { 1.0 });
+        let x = m * Mat4::from_translation(Vec3::new(((i * 37) % 5) as f32 * 0.05 - 0.1 + side * (7.0 + ((i * 3) % 4) as f32) * far, (i as f32 + 0.5) * h + (6.0 + (i % 3) as f32 * 2.0) * far, 0.0))
+            * Mat4::from_rotation_y(((i * 5) % 3) as f32 * 0.05 - 0.05 + side * 2.5 * far) * Mat4::from_rotation_z(side * 0.8 * far);
+        cube(x, Vec3::ZERO, Vec3::new(w, h - 0.02, d), 0xf4f1e8, 0.06);
+        for r in 0..6 {
+            let ind = [0.0, 0.3, 0.6, 0.6, 0.3, 0.0][(r + i) % 6]; let len = (0.5 + ((r * 7 + i * 3) % 5) as f32 * 0.45f32).min(w - 0.5 - ind);
+            for (s, on) in [(1.0, i == 6 || far > 0.0), (-1.0, i == 0)] { if on { cube(x, Vec3::new(-w / 2.0 + 0.25 + ind + len / 2.0, h / 2.0 * s, -d / 2.0 + 0.35 + r as f32 * 0.38), Vec3::new(len, 0.05, 0.19), INK[(r + i * 2) % 6], 0.2); } }
+        }
+    }
+    if t > PACKED - 0.25 { let k = pop((t - PACKED + 0.25) / 0.25); cube(m, Vec3::Y * 3.5 * h, Vec3::new(0.4, (7.0 * h + 0.1) * k, (d + 0.12) * k), 0xd94f3d, 0.1); }
+}
 impl Mail { pub fn open(&self) -> bool { self.t > POST && self.t < POST + self.sec } }
 
 /// Что летает между героями
 #[derive(Default)]
-pub struct Props { packs: Vec<Pack>, idea: Option<f32>, last: String, pub mail: Option<Mail> }
-const FLY: f32 = 1.0;
+pub struct Props { packs: Vec<Pack>, last: String, pub mail: Option<Mail>,
+    /// идея Мозга в пути, какой была прошлая и как давно; прожектор на деталь; чем он занят без дела
+    pub gift: Option<Gift>, pub way: Option<Way>, pub since: f32, pub beam: Option<Beam>, /** чем Клод ответил на идею */ pub reply: Option<(Reply, f32)>, pub replies: u32, /** Клод телепортируется */ pub jump: Option<Jump>, pub idle: Option<Idle>, pub rest: f32 }
+/// Клод собрал листы в пачку, затянул резинкой и замахнулся
+const PACKED: f32 = 1.2;
+const THROW: f32 = 1.55;
 const SAFE: f32 = 2.0;
 
 pub fn ease(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
@@ -46,29 +79,32 @@ impl Cast {
         let me = self.all[0].hero.pos;
         if let Some(g) = crate::guest::Who::named(&e.text) { self.guests.call(w, g, me); }
         // деталь из текста, а без неё — любая другая, не та же, что в прошлый раз
-        let pick = |c: &mut Cast| -> Option<(Vec3, Vec3)> {
+        let pick = |c: &mut Cast, tool: Tool| -> Option<(Vec3, Vec3)> {
+            // осциллографу интереснее микрофон, кварц, катушка
+            let live: Vec<&String> = w.parts.keys().filter(|n| tool != Tool::Scope || Sig::lively(n)).collect();
+            let all: Vec<&String> = if live.is_empty() { w.parts.keys().collect() } else { live };
             for n in 0..12 {
                 let p = match &named { Some(p) if n == 0 => p.clone(), _ => {
-                    let k = (c.rand() * w.parts.len() as f32) as usize; w.parts.keys().nth(k)?.clone() } };
+                    let k = (c.rand() * all.len() as f32) as usize; all.get(k)?.to_string() } };
                 if n > 0 && p == c.props.last { continue; }
                 if let Some(s) = w.beside(&p, me, crate::models::REACH) { c.props.last = p; return Some(s); }
             }
             None
         };
-        let work = |c: &mut Cast, s: Option<(Vec3, Vec3)>, tool, sec| c.all[0].order = s.map(|s| Order::new(s, tool, sec));
+        let work = |c: &mut Cast, s: Option<(Vec3, Vec3)>, tool, sec| { c.all[0].order = s.map(|s| Order::new(s, tool, sec)); c.maybe_jump(); };
         // следующее событие — дочитанное письмо складывает
         if let Some(m) = &mut self.props.mail { m.t = m.t.max(POST + m.sec); }
         match e.kind {
             Kind::Request => {
-                self.invite(2);
-                self.props.idea = Some(0.0);
-                self.all[2].say(say("ИДЕЯ!", "IDEA!"), true);
-                if named.is_some() || self.rand() < 0.5 { let s = pick(self); let t = [Tool::Solder, Tool::Meter][(self.rand() < 0.4) as usize]; work(self, s, Some(t), 1.2); }
+                // получил идею — часто сразу бежит её делать
+                let then = if named.is_some() || self.rand() < 0.5 { let t = self.any_tool(); pick(self, t.0).map(|s| (s, t.0, t.1)) } else { None };
+                let mark = if e.asked { answer(&e.text) } else { None };
+                self.gift(w, lang, e.asked, mark, then);
             }
-            Kind::Problem => { self.all[0].say(say("ОЙ!", "OOPS!"), true); let s = pick(self); work(self, s, Some(Tool::Meter), 1.4); }
-            Kind::Edit => { let s = pick(self); work(self, s, Some(Tool::Solder), 1.0); }
-            Kind::Route => { let s = pick(self); work(self, s, Some(Tool::Weld), 1.8); }
-            Kind::Export => { let s = pick(self); work(self, s, Some(Tool::Grind), 1.2); }
+            Kind::Problem => { self.all[0].say(say("ОЙ!", "OOPS!"), true); let t = if self.rand() < 0.35 { (Tool::Scope, 2.4) } else { (Tool::Meter, 1.4) }; let s = pick(self, t.0); work(self, s, Some(t.0), t.1); }
+            Kind::Edit => { let t = if self.rand() < 0.5 { (Tool::Solder, 1.0) } else { self.any_tool() }; let s = pick(self, t.0); work(self, s, Some(t.0), t.1); }
+            Kind::Route => { let s = pick(self, Tool::Weld); work(self, s, Some(Tool::Weld), 1.8); }
+            Kind::Export => { let s = pick(self, Tool::Grind); work(self, s, Some(Tool::Grind), 1.2); }
             Kind::Fix => { self.all[0].say(say("ГОТОВО!", "FIXED!"), true); self.all[0].cheer = 2; }
             Kind::Show => { self.all[0].say(say("СМОТРИ!", "LOOK!"), true); self.all[0].cheer = 1; }
             Kind::Peer => {
@@ -81,7 +117,6 @@ impl Cast {
                 self.props.mail = Some(Mail { t: 0.0, sec: (e.text.chars().count() as f32 / 45.0).clamp(2.0, 14.0), from, word });
             }
             Kind::Commit => {
-                self.invite(1);
                 self.all[0].order = None;
                 self.stash();                                     // прошлую пачку так и не запушили — сначала её в сейф
                 self.props.packs.push(Pack { hash: e.hash.chars().take(7).collect(), at: At::Hands(0.0) });
@@ -89,10 +124,15 @@ impl Cast {
             Kind::Push => self.stash(),
         }
     }
+    /// Чем поработать и сколько секунд: паяльник и мультиметр чаще, сварка, болгарка и отбойный молоток реже
+    fn any_tool(&mut self) -> (Tool, f32) {
+        match self.rand() { r if r < 0.28 => (Tool::Solder, 1.2), r if r < 0.42 => (Tool::Meter, 1.2), r if r < 0.52 => (Tool::Wipe, 2.4), r if r < 0.62 => (Tool::Scope, 2.6), r if r < 0.78 => (Tool::Weld, 2.0), r if r < 0.88 => (Tool::Grind, 1.7), _ => (Tool::Jack, 2.2) }
+    }
     fn stash(&mut self) { for p in &mut self.props.packs { if !matches!(p.at, At::Safe(_)) { p.at = At::Safe(0.0); } } }
     /// Новая плата: стоявшие на ней подпрыгивают и приземляются уже на новую
     pub fn moved(&mut self, w: &World) {
         self.settle(w); self.guests.moved();
+        self.props.gift = None; self.props.beam = None; self.props.jump = None; self.props.reply = None; self.all[0].hero.fade = 1.0; self.all[0].hero.tall = 1.0;
         let back = -Vec3::new(self.guests.yaw.sin(), 0.0, self.guests.yaw.cos());
         for a in &mut self.all {
             a.order = None;
@@ -105,69 +145,75 @@ impl Cast {
             a.hero.bump(20.0);
         }
     }
-    pub fn busy(&self) -> bool { self.props.idea.is_some() || self.all.iter().any(|a| a.order.is_some() || a.cheer > 0) || self.props.packs.iter().any(|p| p.at != At::Octo) }
+    pub fn busy(&self) -> bool { self.props.gift.is_some() || self.props.jump.is_some() || self.props.reply.is_some() || self.all.iter().any(|a| a.order.is_some() || a.cheer > 0) || self.props.packs.iter().any(|p| p.at != At::Octo) }
 
-    pub fn step_props(&mut self, dt: f32) {
-        if let Some(t) = &mut self.props.idea {
-            *t += dt;
-            if *t > 0.5 + FLY { self.props.idea = None; if self.all[0].order.is_none() { self.all[0].cheer = 1; } }
-        }
+    pub fn step_props(&mut self, w: &World, dt: f32) {
+        self.step_brain(w, dt); self.step_jump(dt);
         if let Some(m) = &mut self.props.mail {
             let was = m.t; m.t += dt;
             let end = POST + m.sec; let word = m.word;
             if was < end && m.t >= end { self.all[0].say(word, true); }
             if m.t > end + 0.35 { self.props.mail = None; }
         }
-        let from = self.hands();
+        let (from, to) = (self.hold(0), self.hold(1));
+        let mut kick = [0.0; 2];
         for p in &mut self.props.packs {
             p.at = match p.at {
-                At::Hands(t) if t + dt > 0.6 => At::Air(0.0, from),
+                At::Hands(t) if t + dt > THROW => { kick[0] = 5.0; At::Air(0.0, Toss::new(w, from, to)) }
                 At::Hands(t) => At::Hands(t + dt),
-                At::Air(t, _) if t + dt > FLY => At::Octo,
+                At::Air(t, f) if t + dt > f.sec => { kick[1] = -8.0; At::Octo }
                 At::Air(t, f) => At::Air(t + dt, f),
                 At::Safe(t) => At::Safe(t + dt),
                 At::Octo => At::Octo,
             };
         }
+        for i in 0..2 { if kick[i] != 0.0 { self.all[i].hero.kick(kick[i]); } }
         self.props.packs.retain(|p| !matches!(p.at, At::Safe(t) if t > SAFE));
     }
     fn hands(&self) -> Vec3 { let h = &self.all[0].hero; h.pos + Vec3::Y * (9.5 + h.lift()) }
+    /// Пачка над головой: у Клода на поднятых руках, у осьминожка на макушке
+    fn hold(&self, i: usize) -> Vec3 { let h = &self.all[i].hero; h.pos + Vec3::Y * (if i == 0 { 7.0 } else { 9.2 } + h.lift()) }
+    /// Бросок: оба повернулись друг к другу, один замахивается, другой ждёт
+    pub fn toss(&self, i: usize) -> Mime {
+        let mut m = Mime::default();
+        for p in &self.props.packs {
+            match (i, p.at) {
+                (0, At::Hands(t)) => m = Mime { raise: 1.0, gaze: Some(Vec2::new(0.0, if t < PACKED { 0.9 } else { 0.4 })), face: Some(self.all[1].hero.pos), crouch: t > PACKED + 0.08, ..m },
+                (0, At::Air(t, _)) => m = Mime { raise: (t < 0.2) as i32 as f32, gaze: Some(Vec2::new(0.0, 0.7)), face: Some(self.all[1].hero.pos), ..m },
+                (1, At::Air(..)) | (1, At::Hands(_)) => m = Mime { gaze: Some(Vec2::new(0.0, 0.7)), face: Some(self.all[0].hero.pos), hold: true, ..m },
+                _ => {}
+            }
+        }
+        m
+    }
     /// Перед осьминожком, чуть сбоку: `far` — на сколько впереди
     fn octo(&self, far: f32) -> (Vec3, f32) { let h = &self.all[1].hero; (h.pos + Vec3::new(h.face.sin(), 0.0, h.face.cos()) * far + Vec3::Y * 3.0, h.face) }
 
-    pub fn draw_props(&self, o: &mut Mesh, glow: &mut Mesh, cam: Vec3) {
-        if let Some(t) = self.props.idea {
-            // звезда от Мозга к Клоду: сначала разгорается над головой
-            let (a, b) = (self.all[2].hero.pos + Vec3::Y * 12.5, self.hands());
-            let k = ease((t - 0.5) / FLY);
-            let p = a.lerp(b, k) + Vec3::Y * 14.0 * k * (1.0 - k);
-            let s = (t / 0.3).min(1.0);
-            let far = (p.distance(cam) / 60.0).clamp(0.3, 4.0);
-            for r in 0..2 {
-                o.cube(Mat4::from_translation(p) * Mat4::from_rotation_y(t * 5.0) * Mat4::from_rotation_z(r as f32 * std::f32::consts::FRAC_PI_4) * Mat4::from_scale(Vec3::splat(1.5 * s * far)), hex(0xffd84a), [0.0, 0.5, 2.0, 0.0]);
-            }
-            halo(glow, p, 5.0 * s * far, Vec3::new(0.9, 0.6, 0.12), cam);
-        }
+    pub fn draw_props(&self, o: &mut Mesh, cam: Vec3) {
         if let Some(m) = &self.props.mail { self.letter(o, m); }
         let mut safe = false;
         for p in &self.props.packs {
-            let (at, yaw, size) = match p.at {
-                At::Hands(t) => (self.hands(), self.all[0].hero.face, ease(t / 0.25)),
-                At::Air(t, f) => { let k = t / FLY; (f.lerp(self.octo(4.0).0, k) + Vec3::Y * 30.0 * k * (1.0 - k), k * 9.0, 1.0) }
-                At::Octo => { let (p, y) = self.octo(4.0); (p, y, 1.0) }
+            // место и поворот пачки, размер; t — сколько её уже собирают
+            let (at, turn, size, made) = match p.at {
+                At::Hands(t) => (self.hold(0), Mat4::from_rotation_y(self.all[0].hero.face), 1.0, t),
+                At::Air(t, f) => {
+                    let (k, to) = (t / f.sec, self.hold(1)); let d = to - f.from;
+                    // крутится вокруг оси поперёк полёта, как мяч
+                    (f.from.lerp(to, k) + Vec3::Y * 4.0 * f.up * k * (1.0 - k), Mat4::from_rotation_y(d.x.atan2(d.z)) * Mat4::from_rotation_x(-k * f.turns * std::f32::consts::TAU), 1.0, 9.0)
+                }
+                At::Octo => (self.hold(1), Mat4::from_rotation_y(self.all[1].hero.face), 1.0, 9.0),
                 At::Safe(t) => {
-                    let (a, (b, y)) = (self.octo(4.0).0, self.octo(8.5));
+                    let (a, (b, y)) = (self.hold(1), self.octo(8.5));
                     if !safe { self.safe(o, b, y, t); safe = true; }
                     let k = ease((t - 0.4) / 0.6);
-                    (a.lerp(b, k) + Vec3::Y * 5.0 * k * (1.0 - k), y, 1.0 - k * 0.5)
+                    (a.lerp(b, k) + Vec3::Y * 5.0 * k * (1.0 - k), Mat4::from_rotation_y(y) * Mat4::from_rotation_x(k * std::f32::consts::TAU), 1.0 - k * 0.3, 9.0)
                 }
             };
-            if size <= 0.01 || matches!(p.at, At::Safe(t) if t > SAFE - 0.35) { continue; }
-            let m = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(size));
-            let mut cube = |s: Vec3, p: Vec3, c| o.cube(m * Mat4::from_translation(p) * Mat4::from_scale(s), hex(c), [0.0, 0.8, 0.05, 0.0]);
-            cube(Vec3::new(3.4, 2.4, 2.6), Vec3::ZERO, 0xc99a5b); cube(Vec3::new(0.7, 2.5, 2.7), Vec3::ZERO, 0xf3e3b8); cube(Vec3::new(3.5, 2.5, 0.6), Vec3::ZERO, 0xf3e3b8);
+            if matches!(p.at, At::Safe(t) if t > SAFE - 0.35) { continue; }
+            sheets(o, Mat4::from_translation(at) * turn * Mat4::from_scale(Vec3::splat(1.35 * size)), made);
+            if made < PACKED - 0.2 { continue; }
             if matches!(p.at, At::Safe(t) if t > 0.9) { continue; }
-            let up = at + Vec3::Y * 2.6 * size; let far = (up.distance(cam) / 45.0).clamp(1.0, 4.5);
+            let up = at + Vec3::Y * 2.8 * size; let far = (up.distance(cam) / 45.0).clamp(1.0, 4.5);
             let (px, f) = (0.26 * far * size.max(0.05), facing(up, cam));
             o.cube(f * Mat4::from_translation(Vec3::new(0.0, 3.5 * px, -0.6)) * Mat4::from_scale(Vec3::new((text::width(&p.hash) as f32 + 5.0) * px, 11.0 * px, 0.3)), hex(0x1a1f38), [0.0, 0.8, 0.1, 0.0]);
             text::draw(o, f, &p.hash, px, 0xffffff, 0x2a2340);
@@ -227,7 +273,7 @@ mod tests {
         c.play(&w, &e, Lang::Ru);
         let to = c.all[0].order.unwrap().to;
         let mut worked = false; let mut t = 0.0;
-        while c.busy() && t < 10.0 { c.step(&w, Intent::default(), 1.0 / 120.0); worked |= c.work.is_some_and(|k| k.tool == Tool::Meter && k.at.distance(Vec3::new(k.at.x, k.at.y, 12.0)) < 8.0); t += 1.0 / 120.0; }
+        while c.busy() && t < 10.0 { c.step(&w, Intent::default(), 1.0 / 120.0); worked |= c.work.is_some_and(|k| matches!(k.tool, Tool::Meter | Tool::Scope) && k.at.distance(Vec3::new(k.at.x, k.at.y, 12.0)) < 8.0); t += 1.0 / 120.0; }
         assert!(worked && !c.busy() && c.all[0].hero.pos.distance(to) < 2.5, "{t} {} {to}", c.all[0].hero.pos);
     }
     #[test]
@@ -236,6 +282,7 @@ mod tests {
         let ev = sample(&Opts::default(), Lang::Ru).events;
         c.play(&w, &ev[3], Lang::Ru); run(&mut c, &w, 5.0);
         assert!(c.props.packs.len() == 1 && c.props.packs[0].at == At::Octo && c.props.packs[0].hash == "abc1234");
+        assert!(c.all[1].hero.pos.distance(c.all[0].hero.pos) > 20.0, "кинул издалека");
         c.play(&w, &ev[4], Lang::Ru); assert!(c.busy()); let t = run(&mut c, &w, 5.0);
         assert!(c.props.packs.is_empty() && t < 3.0);
     }
@@ -264,8 +311,7 @@ mod tests {
     #[test]
     fn friends_drop_by_and_leave() {
         let w = world(); let mut c = Cast::new(&w); c.auto = true;
-        let e = sample(&Opts::default(), Lang::Ru).events[3].clone();
-        c.play(&w, &e, Lang::Ru);
+        c.invite(1);
         let (mut near, mut far) = (f32::MAX, 0.0f32);
         for i in 0..1800 { c.step(&w, Intent::default(), 1.0 / 120.0); let d = c.all[1].hero.pos.distance(c.all[0].hero.pos); near = near.min(d); if i > 1000 { far = far.max(d); } }
         assert!(near < 30.0 && far > 35.0, "{near} {far}");

@@ -31,13 +31,15 @@ pub struct Shield { pub at: Vec3, pub r: f32 }
 pub struct Fx { pub shield: Option<Shield>, /** сколько искр в него ударило за шаг */ pub struck: usize, sparks: Vec<Spark>, smoke: Vec<Smoke>, marks: Vec<Mark>, fires: Vec<Fire>, foam: Vec<Foam>, blobs: Vec<Blob>,
     /// кого задело, куда отшатнуться и дым ли это (иначе пена)
     pub hits: Vec<(usize, Vec3, bool)>,
-    hot: (Vec3, f32), due: f32, puff: f32, flash: f32, lamp: Vec3, tint: Vec3, t: f32,
+    /// протёртое тряпочкой блестит
+    shine: Vec<(Vec3, f32)>,
+    hot: (Vec3, f32), due: f32, puff: f32, flash: f32, /** засветка от сварки: нарастает и спадает плавно, без мигания */ pub wash: f32, lamp: Vec3, tint: Vec3, t: f32,
     /// откуда ни возьмись ветер: угол и сколько ещё продержится
     wind: (f32, f32), rng: u32 }
 
 impl Fx {
     pub fn new() -> Fx { Fx { shield: None, struck: 0, sparks: vec![], smoke: vec![], marks: vec![], fires: vec![], foam: vec![], blobs: vec![], hits: vec![], hot: (Vec3::ZERO, 0.0),
-        due: 0.0, puff: 0.0, flash: 0.0, lamp: Vec3::ZERO, tint: Vec3::ONE, t: 0.0, wind: (0.0, 0.0), rng: 0x9e37_79b9 } }
+        shine: vec![], due: 0.0, puff: 0.0, flash: 0.0, wash: 0.0, lamp: Vec3::ZERO, tint: Vec3::ONE, t: 0.0, wind: (0.0, 0.0), rng: 0x9e37_79b9 } }
     fn rand(&mut self) -> f32 {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 17; self.rng ^= self.rng << 5;
         (self.rng >> 8) as f32 / (1u32 << 24) as f32
@@ -59,6 +61,10 @@ impl Fx {
     fn smoke(&mut self, p: Vec3, v: Vec3, life: f32, size: f32, col: u32, fume: bool) {
         if self.smoke.len() < 220 { self.smoke.push(Smoke { p, v, t: 0.0, life, size, col, fume }); }
     }
+    /// Цветные брызги
+    pub fn puff(&mut self, p: Vec3, n: usize, speed: f32, col: u32) {
+        for _ in 0..n { let b = self.ball(); let life = 0.4 + self.rand() * 0.4; self.smoke(p + b * 0.5, b * speed + Vec3::Y * speed * 0.3, life, 0.9, col, false); }
+    }
     /// Щупы коротнули
     pub fn zap(&mut self, at: Vec3, head: Vec3) {
         self.lamp = at + Vec3::Y; self.tint = Vec3::new(0.6, 0.85, 1.3); self.flash = 2.6;
@@ -76,7 +82,7 @@ impl Fx {
         let goal = if let Some(k) = work {
             let (rate, tint, glow) = match k.tool {
                 Tool::Weld => (90.0, Vec3::new(0.62, 0.80, 1.25), 0.45), Tool::Grind => (340.0, Vec3::new(1.25, 0.62, 0.20), 0.35),
-                Tool::Solder => (0.0, Vec3::new(1.2, 0.55, 0.2), 0.06), Tool::Jack => (45.0, Vec3::ONE, 0.0), Tool::Ext => (75.0, Vec3::ONE, 0.0), Tool::Meter => (0.0, Vec3::ONE, 0.0),
+                Tool::Solder => (0.0, Vec3::new(1.2, 0.55, 0.2), 0.06), Tool::Jack => (45.0, Vec3::ONE, 0.0), Tool::Ext => (75.0, Vec3::ONE, 0.0), Tool::Meter | Tool::Wipe | Tool::Scope => (0.0, Vec3::ONE, 0.0),
             };
             if glow > 0.0 { self.lamp = k.at + Vec3::Y * 0.8; self.tint = tint; }
             self.due += rate * dt;
@@ -108,6 +114,7 @@ impl Fx {
                         self.puff = 0.07;
                         self.smoke(up, wind * 6.0 + Vec3::Y * 5.0 + b * 1.3, 6.0, 3.2, 0xe9edf2, true);
                     }
+                    Tool::Wipe => { self.puff = 0.16; self.shine.push((k.at + b.with_y(0.0) * 2.6 + Vec3::Y * 0.5, 0.0)); }
                     Tool::Jack => { self.puff = 0.035; self.smoke(k.at + b.with_y(0.3), Vec3::new(b.x * 9.0, 1.5 + b.y.abs() * 3.0, b.z * 9.0), 0.9, 1.9, 0xa89c88, false); }
                     _ => {}
                 }
@@ -125,6 +132,10 @@ impl Fx {
             // дуга мерцает, сноп светит ровнее
             let r = self.rand(); if k.tool == Tool::Weld { glow + r * 0.9 } else { glow * (1.0 + r * 0.6) }
         } else { self.due = 0.0; self.hot.1 = 0.0; 0.0 };
+        for s in &mut self.shine { s.1 += dt; }
+        self.shine.retain(|s| s.1 < 1.1);
+        let arc = work.is_some_and(|k| k.tool == Tool::Weld) as i32 as f32;
+        self.wash += (arc - self.wash) * (dt * if arc > 0.0 { 5.0 } else { 3.0 }).min(1.0); if self.wash < 0.004 { self.wash = 0.0; }
         self.flash += (goal - self.flash) * (dt * if goal > 0.0 { 45.0 } else { 14.0 }).min(1.0);
 
         for i in 0..self.fires.len() {
@@ -190,6 +201,10 @@ impl Fx {
             let k = m.heat.min(1.0);
             let c = [0.10 + 0.9 * k, 0.10 + 0.35 * k * k, 0.11 + 0.1 * k * k * k];
             solid.cube(Mat4::from_translation(m.p) * Mat4::from_scale(Vec3::new(0.6, 0.16, 0.6)), c, [0.5, 0.5, 2.5 * k * k, 0.0]);
+        }
+        for (p, t) in &self.shine {
+            let k = (t / 1.1 * std::f32::consts::PI).sin().max(0.01);
+            crate::brain::star(solid, crate::cast::facing(*p + Vec3::Y * *t, cam) * Mat4::from_rotation_z(t * 1.5), 0.9 * k, 0xe8fbff);
         }
         for s in &self.smoke {
             let k = s.t / s.life;
