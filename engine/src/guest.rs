@@ -193,7 +193,7 @@ impl Guests {
         if t < sec {
             let k = (t / 0.18).min(1.0) - 1.0; let pop = (1.0 + 2.7 * k * k * k + 1.7 * k * k) * ((sec - t) / 0.15).min(1.0);
             let q = p + Vec3::Y * (g.who.top() + 0.6);
-            let s = 1.3 * (q.distance(cam) / 45.0).clamp(1.0, 5.0);
+            let s = 1.3 * (q.distance(cam) / 45.0).clamp(0.3, 5.0);
             text::bubble(o, facing(q, cam) * Mat4::from_scale(Vec3::splat((s * pop).max(0.01))), word);
         }
     }

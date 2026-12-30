@@ -206,6 +206,13 @@ pub mod tests {
     pub fn world() -> World { build(false) }
     /// Та же плата на поляне
     pub fn meadow() -> World { build(true) }
+    /// Плата с разъёмом: два ряда высоких штырьков на низком основании
+    pub fn pins() -> World {
+        let mat = Material { name: String::new(), color: [1.0; 4], metal: 0.0, rough: 1.0, emissive: [0.0; 3], image: None, blend: false };
+        let mut parts = vec![block("board", Vec3::new(-50.0, -3.0, -50.0), Vec3::new(50.0, 0.0, 50.0)), block("J1", Vec3::new(-18.2, 0.0, -5.2), Vec3::new(18.2, 5.2, 5.2))];
+        for i in 0..14 { let p = Vec3::new((i / 2) as f32 * 5.2 - 15.6, 0.0, if i % 2 == 0 { -2.6 } else { 2.6 }); parts.push(block("J1", p - Vec3::new(0.65, 0.0, 0.65), p + Vec3::new(0.65, 17.0, 0.65))); }
+        World::new(Glb { materials: vec![mat], images: vec![], parts }, false, false).unwrap()
+    }
     fn build(forest: bool) -> World {
         let mat = Material { name: String::new(), color: [1.0; 4], metal: 0.0, rough: 1.0, emissive: [0.0; 3], image: None, blend: false };
         World::new(Glb { materials: vec![mat], images: vec![], parts: vec![

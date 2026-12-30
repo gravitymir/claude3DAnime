@@ -78,14 +78,26 @@ impl Cast {
         (me + ahead * 4.0 + right * if i == 1 { -20.0 } else { 20.0 } + Vec3::Y * 5.0, me - ahead * 14.0)
     }
 
+    /// Куда лететь из `p`, чтобы попасть в гости в обход кадра: сначала вбок от взгляда камеры, потом вперёд
+    fn route(&self, i: usize, p: Vec3) -> Vec3 {
+        let (s, c) = self.guests.yaw.sin_cos(); let me = self.all[0].hero.pos; let to = self.beside(i).0;
+        let (ahead, right) = (Vec3::new(s, 0.0, c), Vec3::new(-c, 0.0, s));
+        let (a, r) = ((p - me).dot(ahead), (p - me).dot(right));
+        let (g, own) = (if r < 0.0 { -1.0 } else { 1.0 }, if i == 1 { -1.0 } else { 1.0 });
+        let need = 20.0 + 0.6 * -a;                     // чем ближе к камере, тем дальше вбок
+        let at = |a: f32, r: f32| me + ahead * a + right * r + Vec3::Y * (to.y - me.y);
+        if a < -4.0 && r.abs() < need { at((a + 8.0).min(4.0), g * (need + 14.0)) }
+        else if a < 4.0 && g != own { at(14.0, g * 30.0) }          // не с той стороны — облетает Клода сзади
+        else { to }
+    }
+
     /// Насколько `p` заслоняет камере Клода (0 — в стороне) и где от взгляда: справа — плюс
     fn blocks(&self, p: Vec3) -> (f32, f32) {
-        const GAP: f32 = 24.0;
         let (s, c) = self.guests.yaw.sin_cos(); let d = p - self.all[0].hero.pos;
         let eye = Vec3::new(-s * 28.0, 32.0, -c * 28.0);
         let k = (d.dot(eye) / eye.length_squared()).clamp(0.0, 1.3);
         let right = -d.x * c + d.z * s;
-        (if k > 0.15 { (GAP - d.distance(eye * k)).max(0.0) } else { 0.0 }, right)
+        (if k > 0.15 { (24.0 + 10.0 * k - d.distance(eye * k)).max(0.0) } else { 0.0 }, right)
     }
 
     /// Высота полёта над этой платой
@@ -120,7 +132,7 @@ impl Cast {
             let (r1, r2) = (self.rand(), self.rand());
             let (t, high) = (self.t, self.high);
             let near = (0..self.all.len()).filter(|&k| k != i).filter_map(|k| self.all[k].mount.as_ref().map(|m| m.pos)).collect::<Vec<_>>();
-            let spot = self.beside(i); let block = self.blocks(self.all[i].hero.pos); let right = Vec3::new(-self.guests.yaw.cos(), 0.0, self.guests.yaw.sin());
+            let spot = self.beside(i); let route = self.all[i].mount.as_ref().map_or(spot.0, |m| self.route(i, m.pos)); let block = self.blocks(self.all[i].hero.pos); let right = Vec3::new(-self.guests.yaw.cos(), 0.0, self.guests.yaw.sin());
             let work = self.work.filter(|k| k.who != i);
             let fire = self.fx.fire(self.all[i].hero.pos).filter(|f| f.distance(self.all[i].hero.pos) < 70.0);
             let prank = (t < self.prank).then(|| self.nearest(i)).flatten();
@@ -157,11 +169,11 @@ impl Cast {
                         + Vec3::Y * (want.up as i32 - want.crouch as i32) as f32 * 18.0,
                     Seat::Riding => {
                         m.orbit += m.spin * dt;
-                        let mut p = if visit { spot.0 } else { m.wish(w, high) };
+                        let mut p = if visit { route } else { m.wish(w, high) };
                         for q in &near { let d = m.pos - *q; let l = d.length(); if l < 30.0 { p += d / l.max(0.1) * (30.0 - l); } }     // разлетаются
                         let v = ((p - m.pos) * 1.6).clamp_length_max(if visit { 55.0 } else { 30.0 });
                         // не лезет между камерой и Клодом
-                        let side = if visit { i as i32 != 1 } else { block.1 > 0.0 };
+                        let side = block.1 > 0.0;
                         let v = if self.auto && i != 0 { v + right * if side { 7.0 } else { -7.0 } * block.0 } else { v };
                         dodge.map_or(v, |s| s * 42.0 + Vec3::Y * 14.0)
                     }
@@ -212,9 +224,14 @@ impl Cast {
             }
             // застрял между деталями или скрылся за высокой — без дела там не стоит, выбирается прыжком
             let back = Vec3::new(-self.guests.yaw.sin(), 0.0, -self.guests.yaw.cos());
-            let bad = !mine && self.auto && i == 0 && a.order.is_none() && a.job.is_none() && a.hero.grounded() && (w.tight(a.hero.pos) || w.hidden(a.hero.pos, back));
+            let among = !mine && self.auto && i == 0 && a.hero.grounded() && w.among(a.hero.pos);
+            let bad = among || !mine && self.auto && i == 0 && a.order.is_none() && a.job.is_none() && a.hero.grounded() && (w.tight(a.hero.pos) || w.hidden(a.hero.pos, back));
             a.cramped = if bad { a.cramped + dt } else { 0.0 };
-            if a.cramped > 0.5 { a.cramped = 0.0; a.leap = w.open(a.hero.pos, back).or_else(|| w.free(a.hero.pos)).filter(|to| to.distance(a.hero.pos) > 1.5).map(|to| (0.0, a.hero.pos, to)); }
+            if a.cramped > if among { 0.25 } else { 0.5 } {
+                a.cramped = 0.0; a.job = None;
+                // бежал по делу — прыгает сразу туда
+                a.leap = a.order.as_ref().map(|o| o.to).filter(|to| !w.among(*to)).or_else(|| w.open(a.hero.pos, back).or_else(|| w.free(a.hero.pos))).filter(|to| to.distance(a.hero.pos) > 1.5).map(|to| (0.0, a.hero.pos, to));
+            }
             let mail = self.auto && i == 0 && self.props.mail.is_some();
             a.hero.reads = false;
             // пешком
@@ -379,7 +396,7 @@ impl Cast {
             let k = (t / 0.18).min(1.0) - 1.0; let pop = (1.0 + 2.7 * k * k * k + 1.7 * k * k) * ((TALK - t) / 0.15).min(1.0);
             let panel = if self.work.is_some_and(|w| w.who == i && w.tool == Tool::Meter) { 4.2 } else { 0.0 };
             let p = a.hero.pos + Vec3::Y * (a.hero.kind.head() + a.hero.lift() + panel);
-            let s = 1.3 * (p.distance(cam) / 45.0).clamp(1.0, 5.0);                     // издалека крупнее, чтобы читалось
+            let s = 1.3 * (p.distance(cam) / 45.0).clamp(0.3, 5.0);                     // на экране всегда одного размера: издалека читается, вблизи не закрывает кадр
             text::bubble(&mut l.solid, facing(p, cam) * Mat4::from_scale(Vec3::splat((s * pop).max(0.01))), word);
         }
         l
@@ -434,6 +451,34 @@ mod tests {
             bad += (1..3).filter(|&k| c.blocks(c.all[k].hero.pos).0 > 12.0).count();
         }
         assert!(bad * 100 < n, "{bad} из {n}");
+    }
+    #[test]
+    fn visitor_from_behind_the_camera_goes_around_the_shot() {
+        let w = world();
+        for i in [1, 2] { for x in [-30.0, -8.0, 0.0, 8.0, 30.0] {
+            let mut c = Cast::new(&w); c.auto = true; c.guests.yaw = PI; c.all[0].hero.pos = Vec3::ZERO;
+            c.all[i].mount.as_mut().unwrap().pos = Vec3::new(x, 40.0, 50.0); c.all[i].away = 99.0; c.invite(i);
+            let eye = Vec3::new(0.0, 33.0, 28.0); let look = (Vec3::Y * 4.5 - eye).normalize();
+            let mut near = f32::MAX;
+            for _ in 0..600 {
+                c.all[0].order = None; c.step(&w, Intent::default(), 1.0 / 120.0);
+                let d = c.all[i].hero.pos - eye;
+                // в кадре и ближе, чем Клод
+                let k = d.dot(look); if k > 2.0 && d.x.abs() < k * 0.7 { near = near.min(k); }
+            }
+            assert!(near > 24.0, "герой {i} от {x}: {near}");
+            let me = c.all[0].hero.pos; assert!(c.all[i].hero.pos.distance(me) < 34.0, "герой {i} от {x}: не долетел, {}", c.all[i].hero.pos - me);
+        }}
+    }
+    #[test]
+    fn never_stays_among_the_pins() {
+        let w = crate::hero::tests::pins();
+        let at = Vec3::new(-2.6 + 2.6 * 2.0 - 2.6, 5.2, 0.0) + Vec3::X * 2.6;
+        assert!(!w.tight(at) && w.among(at) && !w.among(Vec3::new(0.0, 0.0, 9.0)) && !w.among(Vec3::new(30.0, 0.0, 0.0)));
+        let mut c = Cast::new(&w); c.auto = true; c.guests.yaw = PI;
+        c.all[0].hero.pos = at;
+        go(&mut c, &w, 1.2, Intent::default());
+        assert!(!w.among(c.all[0].hero.pos) && c.all[0].hero.pos.y < 1.0, "{}", c.all[0].hero.pos);
     }
     #[test]
     fn left_alone_it_flies_away_by_itself() {

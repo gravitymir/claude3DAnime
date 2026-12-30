@@ -239,6 +239,11 @@ impl World {
 
     /// Тесно: рядом стена или под ногами уже не плата
     pub fn tight(&self, p: Vec3) -> bool { self.height(p.x, p.z) < -0.5 || self.wall(p.x, p.z, 2.6, p.y.max(0.0) + 0.9) }
+    /// Стоит между высокими деталями или штырьками: они торчат с двух противоположных сторон
+    pub fn among(&self, p: Vec3) -> bool {
+        let side = |a: f32| [3.0, 3.8].iter().any(|d| self.wall(p.x + a.cos() * d, p.z + a.sin() * d, 0.8, p.y.max(0.0) + 3.0));
+        (0..8).any(|i| { let a = i as f32 * std::f32::consts::PI / 8.0; side(a) && side(a + std::f32::consts::PI) })
+    }
     /// Ближайшее к `from` место на плате, где можно стоять и ходить
     pub fn free(&self, from: Vec3) -> Option<Vec3> { self.free_if(from, |_| true) }
     /// Стоящего в `p` заслоняет высокая деталь: `to_cam` — по земле к камере
@@ -247,7 +252,7 @@ impl World {
         (2..12).any(|i| { let d = i as f32 * 1.5; [-1.0, 0.0, 1.0].iter().any(|s| { let q = p + to_cam * d + side * *s; self.floor(q.x, q.z, 1.0, f32::MAX) > p.y + 2.0 + d * 0.8 }) })
     }
     /// То же, но место на виду у камеры
-    pub fn open(&self, from: Vec3, to_cam: Vec3) -> Option<Vec3> { self.free_if(from, |p| !self.hidden(p, to_cam)) }
+    pub fn open(&self, from: Vec3, to_cam: Vec3) -> Option<Vec3> { self.free_if(from, |p| !self.hidden(p, to_cam) && !self.among(p)) }
     fn free_if(&self, from: Vec3, ok: impl Fn(Vec3) -> bool) -> Option<Vec3> {
         let mut best: Option<(f32, Vec3)> = None;
         let mut z = self.min.z + 4.0;

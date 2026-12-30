@@ -98,7 +98,7 @@ impl Cast {
             a.order = None;
             if a.seat == Seat::Riding { continue; }
             // место занято новой деталью — отпрыгивает на ближайшее свободное
-            if w.tight(a.hero.pos) { if let Some(to) = w.open(a.hero.pos, back).or_else(|| w.free(a.hero.pos)) { a.leap = Some((0.0, a.hero.pos, to)); continue; } }
+            if w.tight(a.hero.pos) || w.among(a.hero.pos) { if let Some(to) = w.open(a.hero.pos, back).or_else(|| w.free(a.hero.pos)) { a.leap = Some((0.0, a.hero.pos, to)); continue; } }
             let p = &mut a.hero.pos;
             p.x = p.x.clamp(w.min.x + 4.0, w.max.x - 4.0); p.z = p.z.clamp(w.min.z + 4.0, w.max.z - 4.0);
             p.y = p.y.max(w.floor(p.x, p.z, 2.8, f32::MAX) + 1.0);
@@ -142,7 +142,7 @@ impl Cast {
             let k = ease((t - 0.5) / FLY);
             let p = a.lerp(b, k) + Vec3::Y * 14.0 * k * (1.0 - k);
             let s = (t / 0.3).min(1.0);
-            let far = (p.distance(cam) / 60.0).clamp(1.0, 4.0);
+            let far = (p.distance(cam) / 60.0).clamp(0.3, 4.0);
             for r in 0..2 {
                 o.cube(Mat4::from_translation(p) * Mat4::from_rotation_y(t * 5.0) * Mat4::from_rotation_z(r as f32 * std::f32::consts::FRAC_PI_4) * Mat4::from_scale(Vec3::splat(1.5 * s * far)), hex(0xffd84a), [0.0, 0.5, 2.0, 0.0]);
             }
