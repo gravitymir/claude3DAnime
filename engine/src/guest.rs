@@ -28,19 +28,25 @@ const R: f32 = 7.5;                      // щит
 const STOPS: usize = 7;
 
 struct Guest { who: Who, stage: Stage, t: f32, sec: f32, pos: Vec3, low: f32, from: Vec3, to: Vec3, home: Vec3, away: Vec3,
-    face: f32, tilt: f32, stops: Vec<(Vec3, f32)>, i: usize, bad: u32, shield: f32, flash: f32, shy: bool, shake: Vec3, word: (String, f32, f32), blink: f32 }
+    face: f32, tilt: f32, stops: Vec<(Vec3, f32)>, i: usize, bad: u32, shield: f32, flash: f32, shy: bool, shake: Vec3, word: (String, f32, f32), blink: f32,
+    /// насколько отошёл вбок от своего пути, чтобы не задеть и не закрыть Клода, и с какой он стороны
+    off: Vec3, side: f32 }
 
 pub struct Guests { now: Option<Guest>, t: f32, last: f32, check: f32, rng: u32, pub lang: Lang,
     /// куда смотрит камера: гость появляется перед ней
     pub yaw: f32,
+    /// камера от Клода: насколько назад и насколько вверх
+    pub eye: glam::Vec2,
     /// Клод решил шлифовать в сторону ревизора
-    pub aimed: bool }
+    pub aimed: bool,
+    /// снимается лента: не заслонять Клода от камеры
+    pub film: bool }
 
 fn turn(a: f32, b: f32, k: f32) -> f32 { a + ((b - a + PI).rem_euclid(TAU) - PI) * k.clamp(0.0, 1.0) }
 fn yaw(d: Vec3) -> f32 { d.x.atan2(d.z) }
 
 impl Guests {
-    pub fn new() -> Guests { Guests { now: None, t: 0.0, last: -1e9, check: 30.0, rng: 0x2c1b_3c6d, lang: Lang::Ru, yaw: 0.0, aimed: false } }
+    pub fn new() -> Guests { Guests { now: None, t: 0.0, last: -1e9, check: 30.0, rng: 0x2c1b_3c6d, lang: Lang::Ru, yaw: 0.0, eye: glam::Vec2::new(28.0, 32.0), aimed: false, film: false } }
     fn rand(&mut self) -> f32 {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 17; self.rng ^= self.rng << 5;
         (self.rng >> 8) as f32 / (1u32 << 24) as f32
@@ -57,7 +63,7 @@ impl Guests {
         home.y = (w.floor(home.x, home.z, 6.0, f32::MAX) + 10.0).max(near.y + if who == Who::Jlc { 18.0 } else { 11.0 });
         let (from, away) = (home + side * 130.0 + Vec3::Y * 8.0, home - side * 130.0 + Vec3::Y * 14.0);
         let mut g = Guest { who, stage: if who == Who::Jlc { Stage::Pass } else { Stage::Arrive }, t: 0.0, sec: if who == Who::Jlc { 9.0 } else { 2.2 }, pos: from, low: 0.0, from, to: home, home, away,
-            face: yaw(-side), tilt: 0.0, stops: vec![], i: 0, bad: 0, shield: 0.0, flash: 0.0, shy: false, shake: Vec3::ZERO, word: (String::new(), 9.0, 0.0), blink: 0.0 };
+            face: yaw(-side), tilt: 0.0, stops: vec![], i: 0, bad: 0, shield: 0.0, flash: 0.0, shy: false, shake: Vec3::ZERO, word: (String::new(), 9.0, 0.0), blink: 0.0, off: Vec3::ZERO, side: 0.0 };
         if who == Who::Jlc { g.to = away; } else { g.stops = self.route(w, near); }
         self.now = Some(g);
         true
@@ -76,7 +82,7 @@ impl Guests {
     /// Сменилась плата: осматривать больше нечего
     pub fn moved(&mut self) {
         self.aimed = false;
-        if let Some(g) = &mut self.now { if matches!(g.stage, Stage::Hello | Stage::Go | Stage::Scan | Stage::Doubt | Stage::Trace) { g.stops.clear(); (g.from, g.to) = (g.pos, g.home); g.begin(Stage::Back, 1.4); } }
+        if let Some(g) = &mut self.now { if matches!(g.stage, Stage::Hello | Stage::Go | Stage::Scan | Stage::Doubt | Stage::Trace) { g.stops.clear(); (g.from, g.to) = (g.pos - g.off, g.home); g.begin(Stage::Back, 1.4); } }
     }
     /// Ревизор над платой: где он
     pub fn here(&self) -> Option<Vec3> { self.now.as_ref().filter(|g| g.reviewing()).map(|g| g.pos) }
@@ -109,6 +115,7 @@ impl Guests {
         if !(hold && (matches!(g.stage, Stage::Scan | Stage::Trace) || g.stage == Stage::Go && g.t == 0.0)) { g.t += dt; }
         let k = (g.t / g.sec).min(1.0);
         let fly = |g: &mut Guest, k: f32| { g.pos = g.from.lerp(g.to, k); };
+        g.pos -= g.off;                                    // дальше — место на своём пути
         let mut look = near;
         match g.stage {
             Stage::Pass => {
@@ -150,7 +157,27 @@ impl Guests {
             }
         }
         if !g.reviewing() { self.aimed = false; }
+        let off = if matches!(g.stage, Stage::Pass | Stage::Leave) { Vec3::ZERO } else { self.around(&mut g, near) };
+        // отходя, приподнимается над высокими деталями заранее: и над той, что под ним, и над той, куда идёт
+        let deck = |p: Vec3| w.floor(p.x, p.z, 7.0, f32::MAX) + 5.0;
+        let lift = if off.length() > 0.1 || g.off.length() > 0.5 { (deck(g.pos + g.off).max(deck(g.pos + off)) - g.pos.y).max(0.0) } else { 0.0 };
+        g.off = g.off.lerp(off + Vec3::Y * lift, (dt * 5.0).min(1.0));
+        g.pos += g.off;
+        g.pos.y = g.pos.y.max(w.height(g.pos.x, g.pos.z) + 2.5);
         self.now = Some(g);
+    }
+    /// Насколько отойти вбок от Клода, который стоит в `me`, а в ленте — и от взгляда камеры на него
+    fn around(&self, g: &mut Guest, me: Vec3) -> Vec3 {
+        let (s, c) = self.yaw.sin_cos(); let right = Vec3::new(-c, 0.0, s);
+        let eye = Vec3::new(-s * self.eye.x, self.eye.y, -c * self.eye.x);
+        let d = g.pos - me - Vec3::Y * 3.0;
+        let k = if self.film { (d.dot(eye) / eye.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        let d = d - eye * k; let lat = d.dot(right);
+        // у камеры гость крупнее, ему нужно больше места
+        let need = ((11.0 + 12.0 * k).powi(2) - (d - right * lat).length_squared()).max(0.0).sqrt();
+        // сторону без нужды не меняет, чтобы не метаться перед Клодом
+        if g.side == 0.0 || lat.abs() >= need { g.side = if lat < 0.0 { -1.0 } else { 1.0 }; }
+        right * (g.side * need - lat) * (lat * g.side < need) as i32 as f32
     }
     /// Деталь осмотрена: иногда проверяет ещё и сеть к прошлой
     fn after(&mut self, g: &mut Guest) {
@@ -320,6 +347,26 @@ mod tests {
             c.step(&w, Intent { tool: Some(tool), ..Default::default() }, DT);
         }
         c
+    }
+    /// Деталь прямо под Клодом, перед ним и позади него: ревизор держится сбоку и не дёргается
+    #[test]
+    fn inspector_keeps_clear_of_clawd() {
+        let w = meadow(); let me = Vec3::ZERO;
+        for film in [false, true] { for z in [-12.0, -4.0, 0.0, 6.0, 14.0] { for x in [-3.0, 1.0] {
+            let mut g = Guests::new(); g.film = film; g.yaw = PI; g.call(&w, Who::G, me);
+            g.now.as_mut().unwrap().stops = vec![(Vec3::new(x, 0.0, z), 2.0), (Vec3::new(-x, 0.0, z), 2.0)];
+            let (mut was, mut scans) = (g.now.as_ref().unwrap().pos, 0);
+            while g.now.is_some() {
+                g.step(&w, None, me, 0, DT); let Some(n) = &g.now else { break };
+                assert!(n.stage == Stage::Leave || n.pos.distance(was) < 1.2, "{:?} скачок {}", n.stage, n.pos.distance(was)); was = n.pos;
+                if n.stage != Stage::Scan || n.t < 0.6 { continue; }
+                scans += 1;
+                assert!(n.pos.distance(me + Vec3::Y * 3.0) > 10.0, "{film} {x} {z}: {}", n.pos);
+                let eye = Vec3::new(0.0, g.eye.y, g.eye.x); let k = ((n.pos - me).dot(eye) / eye.length_squared()).clamp(0.0, 1.0);
+                if film { assert!((n.pos - me).distance(eye * k) > 9.0, "{x} {z}: {}", n.pos); }
+            }
+            assert!(scans > 0);
+        } } }
     }
     #[test]
     fn shield_stops_the_sparks() {

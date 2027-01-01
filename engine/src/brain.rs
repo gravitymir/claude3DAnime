@@ -15,7 +15,7 @@ pub struct Gift { pub way: Way, t: f32, wait: f32, word: &'static str, mark: Opt
 struct Ride { from: Vec3, to: Vec3, top: f32, sec: f32, face: f32 }
 
 /// Прожектор из глаз на деталь
-pub struct Beam { to: Vec3, k: f32, left: f32 }
+pub struct Beam { pub to: Vec3, pub k: f32, pub left: f32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Leisure { Sip, Eat, Nap, Gaze }
@@ -86,6 +86,8 @@ impl Gift {
     fn lands(&self) -> Option<f32> { self.ride.map(|r| LIFT + UP + r.sec + 0.7) }
     fn end(&self) -> f32 { match self.way { Way::Ufo => self.lands().unwrap_or(0.0) + 1.3, Way::Stars => self.launch() + self.flight() + N as f32 * 0.07, _ => self.launch() + self.flight() + 0.1 } }
     /// Где Клод в луче НЛО
+    /// Куда везёт тарелка
+    pub fn goal(&self) -> Option<Vec3> { self.ride.map(|r| r.to) }
     fn carried(&self) -> Option<(Vec3, f32)> {
         let (r, l) = (self.ride?, self.lands()?);
         if self.t < LIFT || self.t >= l { return None; }

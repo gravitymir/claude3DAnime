@@ -258,8 +258,8 @@ impl World {
         for i in 0..15 {
             let from = p + side * ((i % 5) as f32 - 2.0) * 1.3 + Vec3::Y * ((i / 5) as f32 * 2.0 + 1.6);
             let ray = eye - from; let far = Vec2::new(ray.x, ray.z).length().max(0.1); let step = ray / far;
-            // первые 2,5 единицы — сам Клод
-            let mut s = 2.5;
+            // самое начало — сам Клод; штырёк может стоять к нему вплотную
+            let mut s = 1.2;
             while s < far {
                 let q = from + step * s;
                 if self.cell(q.x, q.z).is_some_and(|h| h > q.y) { hit += 1; break; }

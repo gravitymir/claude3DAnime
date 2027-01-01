@@ -34,6 +34,8 @@ impl Camera {
     pub fn watch(&mut self) { if self.mode == Mode::Behind { self.pitch = 0.78; self.dist = 40.0; } if self.mode == Mode::Board { self.zoom = 1.1; } }
     /// Лента: надписи на плате читаются, а ракурс понемногу меняется туда-сюда. `t` — сколько идёт, `dt` — шаг
     pub fn sway(&mut self, t: f32, dt: f32) { if self.mode == Mode::Behind { const W: f32 = std::f32::consts::TAU / 44.0; self.yaw += (t * W).cos() * 0.6 * W * dt; } }
+    /// Где камера относительно того, за кем она летит сзади
+    pub fn back(&self) -> Vec3 { let c = self.pitch.cos(); Vec3::new(-self.yaw.sin() * c, self.pitch.sin(), -self.yaw.cos() * c) * self.dist + Vec3::Y * (4.5 + self.lift) }
     /// Лента: деталь встала между камерой и Клодом — объезжаем её вбок, а если не выходит, поднимаемся.
     /// `next` — куда он сейчас идёт: туда заглядываем заранее
     pub fn dodge(&mut self, w: &World, p: Vec3, next: Option<Vec3>, dt: f32) {

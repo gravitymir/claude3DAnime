@@ -93,13 +93,36 @@ impl Cast {
         else { to }
     }
 
+    /// Какую долю Клода и места над ним, где висят реплики, закрывают от глаза `eye` облако и кресло
+    pub fn shaded(&self, eye: Vec3) -> f32 { self.shade(eye, &self.all[1..].iter().filter_map(|a| a.mount.as_ref()).map(|m| m.pos + Vec3::Y * 2.5).collect::<Vec<_>>(), 9.5) }
+    /// То же про ревизора
+    pub fn shaded_by_guest(&self, eye: Vec3) -> f32 { self.shade(eye, &self.guests.here().into_iter().collect::<Vec<_>>(), 6.5) }
+    fn shade(&self, eye: Vec3, by: &[Vec3], r: f32) -> f32 {
+        let me = self.all[0].hero.pos; let d = (eye - me).with_y(0.0).normalize_or_zero(); let side = Vec3::new(d.z, 0.0, -d.x);
+        let hit = (0..20).filter(|i| {
+            let from = me + side * ((i % 5) as f32 - 2.0) * 1.3 + Vec3::Y * ((i / 5) as f32 * 2.6 + 1.4); let ray = eye - from;
+            by.iter().any(|c| { let k = ((*c - from).dot(ray) / ray.length_squared()).clamp(0.0, 1.0); (from + ray * k).distance(*c) < r })
+        }).count();
+        hit as f32 / 20.0
+    }
+
+    /// Куда Клод сейчас направляется: прыжком, на тарелке или бегом
+    pub fn heading(&self) -> Option<Vec3> {
+        let a = &self.all[0];
+        a.leap.map(|l| l.2).or_else(|| self.props.gift.as_ref().and_then(|g| g.goal())).or_else(|| a.order.as_ref().map(|o| o.to))
+    }
+
     /// Насколько `p` заслоняет камере Клода (0 — в стороне) и где от взгляда: справа — плюс
     fn blocks(&self, p: Vec3) -> (f32, f32) {
         let (s, c) = self.guests.yaw.sin_cos(); let d = p - self.all[0].hero.pos;
-        let eye = Vec3::new(-s * 28.0, 32.0, -c * 28.0);
-        let k = (d.dot(eye) / eye.length_squared()).clamp(0.0, 1.3);
+        let eye = Vec3::new(-s * self.guests.eye.x, self.guests.eye.y, -c * self.guests.eye.x);
+        let k = (d.dot(eye) / eye.length_squared()).min(1.3);
         let right = -d.x * c + d.z * s;
-        (if k > 0.15 { (24.0 + 10.0 * k - d.distance(eye * k)).max(0.0) } else { 0.0 }, right)
+        (if k > -0.1 {
+            // вплотную к Клоду хватает и небольшого зазора, а у камеры кресло занимает полкадра
+            let room = if k > 0.15 { 24.0 + 10.0 * k } else { 16.0 + 63.0 * k };
+            (room - d.distance(eye * k)).max(0.0)
+        } else { 0.0 }, right)
     }
 
     /// Высота полёта над этой платой
@@ -134,7 +157,8 @@ impl Cast {
             let (r1, r2) = (self.rand(), self.rand());
             let (t, high) = (self.t, self.high);
             let near = (0..self.all.len()).filter(|&k| k != i).filter_map(|k| self.all[k].mount.as_ref().map(|m| m.pos)).collect::<Vec<_>>();
-            let spot = self.beside(i); let route = self.all[i].mount.as_ref().map_or(spot.0, |m| self.route(i, m.pos)); let block = self.blocks(self.all[i].hero.pos); let right = Vec3::new(-self.guests.yaw.cos(), 0.0, self.guests.yaw.sin());
+            let spot = self.beside(i); let route = self.all[i].mount.as_ref().map_or(spot.0, |m| self.route(i, m.pos)); // смотрит и на то, где окажется через миг: сворачивает заранее
+            let block = { let p = self.all[i].hero.pos; let soon = self.all[i].mount.as_ref().map_or(p, |m| p + m.vel * 0.35); let (a, b) = (self.blocks(p), self.blocks(soon)); if b.0 > a.0 { b } else { a } }; let right = Vec3::new(-self.guests.yaw.cos(), 0.0, self.guests.yaw.sin());
             let work = self.work.filter(|k| k.who != i);
             let fire = self.fx.fire(self.all[i].hero.pos).filter(|f| f.distance(self.all[i].hero.pos) < 70.0);
             let prank = (t < self.prank).then(|| self.nearest(i)).flatten();
@@ -187,8 +211,8 @@ impl Cast {
                         let v = ((p - m.pos) * 1.6).clamp_length_max(if visit { 55.0 } else { 30.0 });
                         // не лезет между камерой и Клодом
                         let side = block.1 > 0.0;
-                        let v = if self.auto && i != 0 && a.seat == Seat::Riding { v + right * if side { 7.0 } else { -7.0 } * block.0 } else { v };
                         let v = if mime.hold { v * 0.25 } else { v };
+                        let v = if self.auto && i != 0 { v + (right * if side { 7.0 } else { -7.0 } * block.0).clamp_length_max(60.0) } else { v };
                         dodge.map_or(v, |s| s * 42.0 + Vec3::Y * 14.0)
                     }
                     // пустое кресло отъезжает за спину героям, чтобы никого не закрывать
@@ -327,6 +351,7 @@ impl Cast {
         let body = self.bodies();
         self.fx.shield = self.guests.shield();
         self.fx.step(w, self.work, &body, dt);
+        self.guests.film = self.auto;
         self.guests.step(w, self.work, self.all[0].hero.pos, self.fx.struck, dt);
         if self.all[0].job != Some(Tool::Grind) { self.guests.aimed = false; }
         let now = self.fx.burning();
@@ -501,6 +526,19 @@ mod tests {
             }
             assert!(near > 24.0, "герой {i} от {x}: {near}");
             let me = c.all[0].hero.pos; assert!(c.all[i].hero.pos.distance(me) < 34.0, "герой {i} от {x}: не долетел, {}", c.all[i].hero.pos - me);
+        }}
+    }
+    /// Завис над самым Клодом, и даже «держит» взгляд на детали — всё равно уходит из-под взгляда камеры
+    #[test]
+    fn chair_does_not_hang_over_clawd() {
+        let w = world();
+        for x in [-3.0, 0.5, 4.0] { for z in [0.0, 5.0, 10.0] {
+            let mut c = Cast::new(&w); c.auto = true; c.guests.yaw = PI; c.all[0].hero.pos = Vec3::ZERO;
+            let eye = Vec3::new(0.0, 32.0, 28.0);
+            c.all[2].mount.as_mut().unwrap().pos = Vec3::new(x, 10.0 + z, z);
+            assert!(c.shaded(eye) > 0.15);
+            for _ in 0..180 { c.props.beam = Some(crate::brain::Beam { to: Vec3::new(10.0, 0.0, 0.0), k: 1.0, left: 9.0 }); c.all[0].hero.pos = Vec3::ZERO; c.step(&w, Intent::default(), 1.0 / 120.0); }
+            assert!(c.shaded(eye) < 0.1, "{x} {z}: {}", c.shaded(eye));
         }}
     }
     #[test]
