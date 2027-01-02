@@ -27,11 +27,13 @@ enum Stage { Pass, Arrive, Hello, Go, Scan, Doubt, Trace, Back, Verdict, Leave }
 const R: f32 = 7.5;                      // щит
 const STOPS: usize = 7;
 
+#[derive(Clone)]
 struct Guest { who: Who, stage: Stage, t: f32, sec: f32, pos: Vec3, low: f32, from: Vec3, to: Vec3, home: Vec3, away: Vec3,
     face: f32, tilt: f32, stops: Vec<(Vec3, f32)>, i: usize, bad: u32, shield: f32, flash: f32, shy: bool, shake: Vec3, word: (String, f32, f32), blink: f32,
     /// насколько отошёл вбок от своего пути, чтобы не задеть и не закрыть Клода, и с какой он стороны
     off: Vec3, side: f32 }
 
+#[derive(Clone)]
 pub struct Guests { now: Option<Guest>, t: f32, last: f32, check: f32, rng: u32, pub lang: Lang,
     /// куда смотрит камера: гость появляется перед ней
     pub yaw: f32,

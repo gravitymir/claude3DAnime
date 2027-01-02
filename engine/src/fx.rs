@@ -5,14 +5,20 @@ use glam::{Mat3, Mat4, Vec3};
 const MAX: usize = 900;
 
 /// `cold` — крошка от молотка: не светится
+#[derive(Clone)]
 struct Spark { p: Vec3, v: Vec3, t: f32, life: f32, cold: bool }
 /// `fume` — дым от канифоли: от него кашляют
+#[derive(Clone)]
 struct Smoke { p: Vec3, v: Vec3, t: f32, life: f32, size: f32, col: u32, fume: bool }
 /// Раскалённый след на плате, остывает
+#[derive(Clone)]
 struct Mark { p: Vec3, heat: f32 }
+#[derive(Clone)]
 struct Fire { p: Vec3, level: f32, t: f32 }
+#[derive(Clone)]
 struct Foam { p: Vec3, v: Vec3, t: f32 }
 /// Осевшая пена: на плате или на герое (`on`, тогда `p` — относительно него)
+#[derive(Clone)]
 struct Blob { p: Vec3, t: f32, on: Option<usize> }
 
 const FOAM_G: f32 = 24.0;
@@ -28,6 +34,7 @@ pub struct Work { pub tool: Tool, pub at: Vec3, pub dir: Vec3, pub who: usize, p
 #[derive(Clone, Copy)]
 pub struct Shield { pub at: Vec3, pub r: f32 }
 
+#[derive(Clone)]
 pub struct Fx { pub shield: Option<Shield>, /** сколько искр в него ударило за шаг */ pub struck: usize, sparks: Vec<Spark>, smoke: Vec<Smoke>, marks: Vec<Mark>, fires: Vec<Fire>, foam: Vec<Foam>, blobs: Vec<Blob>,
     /// кого задело, куда отшатнуться и дым ли это (иначе пена)
     pub hits: Vec<(usize, Vec3, bool)>,

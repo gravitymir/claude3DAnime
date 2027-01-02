@@ -6,6 +6,7 @@ use std::f32::consts::{PI, TAU};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Beast { Fox, Hare }
 
+#[derive(Clone)]
 pub struct Animal {
     pub kind: Beast, pub pos: Vec3, pub face: f32,
     vel: Vec2, home: Vec2,
@@ -15,7 +16,7 @@ pub struct Animal {
     phase: f32, sit: f32, watch: f32, up: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Wild { pub all: Vec<Animal>, t: f32, rng: u32 }
 
 /// Герой глазами зверя: где он и пешком ли

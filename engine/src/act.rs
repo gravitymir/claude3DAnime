@@ -26,9 +26,11 @@ enum At { Hands(f32), Air(f32, Toss), Octo, Safe(f32) }
 /// Бросок: откуда, насколько выше прямой, сколько секунд, сколько оборотов
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Toss { from: Vec3, up: f32, sec: f32, turns: f32 }
+#[derive(Clone)]
 struct Pack { hash: String, at: At }
 
 /// Письмо от другой сессии: прилетает конвертом, Клод разворачивает и читает
+#[derive(Clone)]
 pub struct Mail { t: f32, sec: f32, from: Vec3, word: &'static str }
 const POST: f32 = 0.8;
 impl Toss {
@@ -60,7 +62,7 @@ fn sheets(o: &mut Mesh, m: Mat4, t: f32) {
 impl Mail { pub fn open(&self) -> bool { self.t > POST && self.t < POST + self.sec } }
 
 /// Что летает между героями
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Props { packs: Vec<Pack>, last: String, pub mail: Option<Mail>,
     /// идея Мозга в пути, какой была прошлая и как давно; прожектор на деталь; чем он занят без дела
     pub gift: Option<Gift>, pub way: Option<Way>, pub since: f32, pub beam: Option<Beam>, /** чем Клод ответил на идею */ pub reply: Option<(Reply, f32)>, pub replies: u32, /** Клод телепортируется */ pub jump: Option<Jump>, pub idle: Option<Idle>, pub rest: f32 }

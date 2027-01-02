@@ -20,6 +20,7 @@ struct Fault { part: String, at: Vec3, lo: Vec3, hi: Vec3, item: Vec3 }
 pub struct Quest { faults: Vec<Fault>, pub now: usize, pub held: bool, solder: f32, since: [f32; COUNT], t: f32, pub lang: Lang }
 
 /// Куда камере посмотреть после починки: откуда, куда и сколько секунд
+#[derive(Clone)]
 pub struct Show { pub eye: Vec3, pub to: Vec3, pub sec: f32 }
 
 fn flat(a: Vec3, b: Vec3) -> f32 { Vec2::new(a.x - b.x, a.z - b.z).length() }

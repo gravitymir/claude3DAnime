@@ -11,8 +11,10 @@ const LEAP: f32 = 0.9;
 pub enum Seat { Riding, Foot, Calling, Leaping(f32, Vec3) }
 
 /// На чём летают: облако или кресло
+#[derive(Clone)]
 pub struct Mount { pub pos: Vec3, pub yaw: f32, pub vel: Vec3, orbit: f32, spin: f32, wide: f32, stick: Vec2, phase: f32 }
 
+#[derive(Clone)]
 pub struct Actor {
     pub hero: Hero,
     pub mount: Option<Mount>,
@@ -23,6 +25,7 @@ pub struct Actor {
     shy: (f32, Vec3),            // отшатывается от дыма или пены: сколько ещё и куда
     /// при сварке: успел надеть тёмные очки (смотрит) или нет (отворачивается); насколько они надеты
     cool: Option<bool>, shades: f32,
+    twist: f32,                     // насколько седок повёрнут относительно своего облака
     shock: f32,                  // машет руками
     word: (&'static str, f32),   // реплика и сколько она уже висит
     /// поручение по ленте и сколько раз подпрыгнуть от радости
@@ -37,6 +40,7 @@ const VISIT: f32 = 6.0;
 const TALK: f32 = 1.3;           // столько висит реплика
 const QUIET: f32 = 3.0;          // и столько потом молчит
 
+#[derive(Clone)]
 pub struct Cast { pub all: Vec<Actor>, pub active: usize, pub fx: Fx, pub work: Option<Work>, prank: f32, probe: (Vec3, f32), pub t: f32, high: f32, rng: u32,
     /// никем не управляют: все живут сами (лента)
     pub auto: bool, pub props: Props, pub guests: Guests }
@@ -58,13 +62,13 @@ impl Actor {
 impl Cast {
     pub fn new(w: &World) -> Cast {
         let start = Hero::spot(w);
-        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, cool: None, shades: 0.0, word: ("", 99.0), order: None, cheer: 0, leap: None, cramped: 0.0, visit: 0.0, away: 0.0 };
+        let foot = Actor { hero: Hero::new(Kind::Clawd, start), mount: None, seat: Seat::Foot, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, cool: None, shades: 0.0, twist: 0.0, word: ("", 99.0), order: None, cheer: 0, leap: None, cramped: 0.0, visit: 0.0, away: 0.0 };
         let high = w.top() + 8.0;
         let fly = |kind, orbit: f32, spin, wide| {
             let mut m = Mount { pos: Vec3::ZERO, yaw: 0.0, vel: Vec3::ZERO, orbit, spin, wide, stick: Vec2::ZERO, phase: orbit * 2.0 };
             m.pos = m.wish(w, high);
             let c = w.center(); m.yaw = (c.x - m.pos.x).atan2(c.z - m.pos.z);
-            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, cool: None, shades: 0.0, word: ("", 99.0), order: None, cheer: 0, leap: None, cramped: 0.0, visit: 0.0, away: if kind == Kind::Octo { 12.0 } else { 4.0 } }
+            Actor { hero: Hero::new(kind, m.pos), mount: Some(m), seat: Seat::Riding, idle: 0.0, walk: (0.0, Vec2::ZERO), job: None, shy: (0.0, Vec3::ZERO), shock: 0.0, cool: None, shades: 0.0, twist: 0.0, word: ("", 99.0), order: None, cheer: 0, leap: None, cramped: 0.0, visit: 0.0, away: if kind == Kind::Octo { 12.0 } else { 4.0 } }
         };
         Cast { all: vec![foot, fly(Kind::Octo, 0.6, 0.12, 1.35), fly(Kind::Brain, 3.6, -0.16, 1.0)], active: 0, fx: Fx::new(), work: None, prank: 0.0, probe: (Vec3::ZERO, 0.0), t: 0.0, high, rng: 0x51f2_77a3, auto: false, props: Props::default(), guests: Guests::new() }
     }
@@ -236,7 +240,7 @@ impl Cast {
                 // куда смотрит: ведёт игрок — по ходу, сам — на плату, без седока — на своего героя
                 let face = match a.seat {
                     Seat::Riding if mine => (want.dir.length() > 0.1).then(|| want.dir.x.atan2(want.dir.y)),
-                    Seat::Riding => { let c = if let (true, Some(d)) = (arc, off) { d } else if let (true, Some(d)) = (watch, off) { -d } else if let Some(p) = mime.face { p - m.pos } else if visit { spot.1 - m.pos } else { w.center() - m.pos }; Some(c.x.atan2(c.z)) }
+                    Seat::Riding => { let c = if let Some(p) = mime.face { p - m.pos } else if visit { spot.1 - m.pos } else { w.center() - m.pos }; Some(c.x.atan2(c.z)) }
                     _ => { let c = a.hero.pos - m.pos; Some(c.x.atan2(c.z)) }
                 };
                 if let Some(f) = face { m.yaw = turn(m.yaw, f, dt * 3.5); }
@@ -248,7 +252,7 @@ impl Cast {
                     Seat::Calling if (m.pos - a.hero.pos).length() < 20.0 && a.hero.grounded() => a.seat = Seat::Leaping(0.0, a.hero.pos),
                     Seat::Leaping(k, from) => {
                         let k = k + dt / LEAP;
-                        if k >= 1.0 { a.seat = Seat::Riding; a.hero.land(); }
+                        if k >= 1.0 { a.seat = Seat::Riding; a.twist = a.hero.face - m.yaw; a.hero.land(); }
                         else {
                             a.seat = Seat::Leaping(k, from);
                             let e = k * k * (3.0 - 2.0 * k);
@@ -262,7 +266,10 @@ impl Cast {
                 if a.cheer > 0 && a.seat == Seat::Riding { a.cheer = 0; m.vel.y += 26.0; }      // на облаке — подскок вместе с ним
                 if a.seat == Seat::Riding {
                     let look = if mine { Vec2::ZERO } else { Vec2::new((t * 0.7 + m.phase).sin() * 0.8, -0.8) };     // разглядывает плату
-                    a.hero.ride(seat, m.yaw, look, dt);
+                    // к дуге или от неё поворачивается только сам седок: облако летит своей дорогой
+                    let to = off.filter(|_| glare).map_or(0.0, |d| { let d = if watch { -d } else { d }; d.x.atan2(d.z) - m.yaw });
+                    a.twist = turn(a.twist, to, dt * 6.0);
+                    a.hero.ride(seat, m.yaw + a.twist, look, dt);
                     continue;
                 }
             }
@@ -581,6 +588,23 @@ mod tests {
         assert!(c.work.is_none() && !c.all[1].hero.squint);
         go(&mut c, &w, 2.0, Intent::default());
         assert!(c.fx.wash == 0.0 && c.all.iter().all(|a| a.hero.shades == 0.0));
+    }
+    #[test]
+    fn cloud_keeps_its_way_when_the_rider_turns_from_the_arc() {
+        let w = world(); let (mut c, mut calm) = (Cast::new(&w), Cast::new(&w));
+        let mut turned = 0.0f32;
+        for _ in 0..8 {
+            for a in &mut c.all[1..] { if a.cool.is_some() { a.cool = Some(false); } }      // очки надеть не успели
+            go(&mut c, &w, 0.5, Intent { tool: Some(Tool::Weld), ..Default::default() }); go(&mut calm, &w, 0.5, Intent::default());
+            for (a, b) in c.all[1..].iter().zip(&calm.all[1..]) {
+                let (m, n) = (a.mount.as_ref().unwrap(), b.mount.as_ref().unwrap());
+                assert!(m.pos.distance(n.pos) < 0.01 && turn(0.0, m.yaw - n.yaw, 1.0).abs() < 0.01, "{:?}: облако свернуло", a.hero.kind);
+                turned = turned.max(turn(0.0, a.hero.face - m.yaw, 1.0).abs());
+            }
+        }
+        assert!(turned > 2.0, "никто не повернулся: {turned}");
+        go(&mut c, &w, 4.0, Intent::default());
+        for a in &c.all[1..] { assert!(turn(0.0, a.hero.face - a.mount.as_ref().unwrap().yaw, 1.0).abs() < 0.05, "{:?} не повернулся обратно", a.hero.kind); }
     }
     #[test]
     fn wipes_the_board_walking() {

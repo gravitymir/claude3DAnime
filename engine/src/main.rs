@@ -1,5 +1,5 @@
 //! Движок: плата, стол и Клод, которым можно ходить. `engine [плата.glb]`, `engine --shot кадр.png …` — см. README.
-mod act; mod brain; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod guest; mod hero; mod hud; mod jump; mod land; mod models; mod pace; mod parcel; mod quest; mod scope; mod story; mod text; mod wild; mod world;
+mod act; mod brain; mod camera; mod cast; mod film; mod fx; mod glb; mod gpu; mod guest; mod hero; mod hud; mod jump; mod land; mod models; mod pace; mod parcel; mod player; mod quest; mod scope; mod story; mod text; mod wild; mod world;
 
 use camera::{Camera, Mode};
 use cast::Cast;
@@ -25,20 +25,51 @@ struct Sim { world: World, cast: Cast, wild: wild::Wild, quest: Option<quest::Qu
 
 /// Следующую плату читает заранее в отдельном потоке
 #[derive(Default)]
-struct Loader(Option<(String, std::thread::JoinHandle<Result<World, String>>)>, bool);
+struct Loader(Option<(String, std::thread::JoinHandle<Result<World, String>>)>, /** на поляне */ bool, /** без картинки */ bool);
 impl Loader {
     fn want(&mut self, name: &str, path: &Path) {
         if self.0.as_ref().is_some_and(|l| l.0 == name) { return; }
-        let (path, forest) = (path.to_path_buf(), self.1);
-        self.0 = Some((name.into(), std::thread::spawn(move || open_world(&path, forest))));
+        let (path, forest, bare) = (path.to_path_buf(), self.1, self.2);
+        self.0 = Some((name.into(), std::thread::spawn(move || open_world(&path, forest).map(|w| if bare { w.bare() } else { w.finish() }))));
     }
     fn take(&mut self, name: &str, path: &Path) -> Result<World, String> {
         self.want(name, path);
         self.0.take().unwrap().1.join().map_err(|_| format!("{}: сбой чтения", path.display()))?
     }
+    /// То же, но не ждёт: плата, если уже прочитана. Читает по одной, сколько бы их ни просили подряд
+    fn poll(&mut self, name: &str, path: &Path) -> Option<Result<World, String>> {
+        match &self.0 {
+            Some((_, h)) if !h.is_finished() => None,
+            Some((n, _)) if n == name => Some(self.take(name, path)),
+            _ => { self.want(name, path); None }
+        }
+    }
 }
 
 impl Sim {
+    /// Такая же сцена для отдельного потока: плата без картинки
+    fn twin(&self) -> Sim {
+        Sim { world: self.world.bare(), cast: self.cast.clone(), wild: self.wild.clone(), quest: None, time: self.time, cam: self.cam.clone(), keys: HashSet::new(), jump: false, acc: 0.0,
+            story: self.story.clone(), board: self.board.clone(), loader: Loader(None, self.loader.1, true), hands: self.hands, fresh: false, signs: true, guest: self.guest }
+    }
+    /// Перед переходом по ленте: нужная плата на месте? Нет — читает её и просит зайти позже
+    fn board_ready(&mut self, name: &str) -> bool {
+        if name == self.board { return true; }
+        let Some(path) = self.story.as_ref().and_then(|s| s.board(name)).cloned() else { return true };
+        match self.loader.poll(name, &path) {
+            None => return false,
+            Some(Ok(w)) => { self.world = w; self.fresh = true; }
+            Some(Err(e)) => eprintln!("плата не сменилась: {e}"),
+        }
+        self.board = name.into();
+        true
+    }
+    #[cfg(test)]
+    fn tape(world: World, story: Story) -> Sim {
+        let cast = Cast::new(&world); let mut cam = Camera::new(Mode::Behind, &cast.me().hero); cam.watch();
+        Sim { wild: wild::Wild::new(&world), world, cast, quest: None, time: 0.0, cam, keys: HashSet::new(), jump: false, acc: 0.0,
+            story: Some(story), board: "aaa".into(), loader: Loader::default(), hands: 0.0, fresh: false, signs: true, guest: Who::Jlc }
+    }
     /// Лента: новое событие — новая плата, если она сменилась, и сценка героев
     fn tell(&mut self) {
         let Some(s) = &mut self.story else { return };
@@ -63,7 +94,7 @@ impl Sim {
     /// Продвинуть мир на dt секунд шагами одинаковой длины
     fn advance(&mut self, dt: f32) {
         use KeyCode::*;
-        self.acc += dt.min(0.1);
+        self.acc += dt;
         while self.acc >= DT {
             self.acc -= DT;
             let ax = |a: bool, b: bool| a as i32 as f32 - b as i32 as f32;
@@ -112,22 +143,24 @@ impl Sim {
 
 /// Перерисовать надписи, только если они изменились
 #[derive(Default)]
-struct Signs { was: Hud, size: (u32, u32), pics: [Option<image::RgbaImage>; 2] }
+struct Signs { was: Hud, size: (u32, u32), pics: [Option<image::RgbaImage>; 2], bar: Option<hud::Bar> }
 impl Signs {
-    fn update(&mut self, now: Hud, (w, h): (u32, u32), g: &mut gpu::Gpu) {
-        if now == self.was && self.size == (w, h) { return; }
+    fn update(&mut self, now: Hud, bar: Option<hud::Bar>, (w, h): (u32, u32), g: &mut gpu::Gpu) {
+        if now == self.was && bar == self.bar && self.size == (w, h) { return; }
         let same = self.size == (w, h) && now.as_ref().map(|n| &n.0) == self.was.as_ref().map(|n| &n.0);
         if !same { self.pics[1] = now.as_ref().and_then(|n| n.0.as_ref()).map(|c| hud::caption(w, h, c)); }
         self.pics[0] = now.as_ref().and_then(|n| n.1.as_ref()).map(|t| hud::top(w, h, t));
-        let list: Vec<_> = self.pics.iter().enumerate().filter_map(|(i, p)| p.clone().map(|p| { let y = if i == 0 { 0 } else { h.saturating_sub(p.height()) }; (p, y) })).collect();
+        let low = if bar.is_some() { h.saturating_sub(hud::Bar::height(h) as u32) } else { h };            // пульт снизу, подпись над ним
+        let mut list: Vec<_> = self.pics.iter().enumerate().filter_map(|(i, p)| p.clone().map(|p| { let y = if i == 0 { 0 } else { low.saturating_sub(p.height()) }; (p, y) })).collect();
+        if let Some(b) = &bar { let p = b.draw(w, h); let y = h.saturating_sub(p.height()); list.push((p, y)); }
         g.signs(&list);
-        (self.was, self.size) = (now, (w, h));
+        (self.was, self.size, self.bar) = (now, (w, h), bar);
     }
 }
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, conf: wgpu::SurfaceConfiguration, gpu: gpu::Gpu, pace: pace::Pace, signs: Signs }
 
-struct App { sim: Sim, fixed: Option<f32>,  backends: wgpu::Backends, screen: Option<Screen>, last: Instant, fps: (u32, Instant), drag: bool, mouse: Option<(f64, f64)>, err: Option<String> }
+struct App { sim: Sim, player: Option<player::Player>, fixed: Option<f32>,  backends: wgpu::Backends, screen: Option<Screen>, last: Instant, fps: (u32, Instant), drag: bool, mouse: Option<(f64, f64)>, err: Option<String> }
 
 impl App {
     fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
@@ -157,9 +190,18 @@ impl App {
     fn frame(&mut self) {
         let Some(s) = &mut self.screen else { return };
         let dt = self.last.elapsed().as_secs_f32(); self.last = Instant::now();
-        self.sim.advance(dt);
+        let size = (s.conf.width, s.conf.height);
+        let mut step = dt.min(0.1);
+        if let Some(p) = &mut self.player {
+            p.update(&mut self.sim, dt);
+            step = p.step(step);
+            // на паузе сцена замерла, а камеру клавишами крутить можно
+            if step == 0.0 { let k = |k| self.sim.keys.contains(&k) as i32 as f32; self.sim.cam.turn((k(KeyCode::KeyE) - k(KeyCode::KeyQ)) * 2.2 * dt.min(0.1), 0.0); }
+        }
+        self.sim.advance(step);
         if std::mem::take(&mut self.sim.fresh) { s.gpu.board(&self.sim.world); }
-        s.signs.update(self.sim.hud(), (s.conf.width, s.conf.height), &mut s.gpu);
+        let bar = self.player.as_ref().and_then(|p| p.bar(&self.sim, size, self.mouse.map(|m| (m.0 as i32, m.1 as i32))));
+        s.signs.update(self.sim.hud(), bar, size, &mut s.gpu);
         if let Some(ms) = s.gpu.gpu_ms() {
             if self.fixed.is_none() && s.pace.measure(ms, dt) { s.gpu.resize((s.conf.width, s.conf.height), s.pace.scale); }
         }
@@ -179,7 +221,7 @@ impl App {
             T::Outdated | T::Lost => { s.surface.configure(&s.gpu.device, &s.conf); return; }
             _ => { std::thread::sleep(std::time::Duration::from_millis(15)); return; }      // окно свёрнуто
         };
-        let view = self.sim.cam.view(&self.sim.world, self.sim.cast.me(), s.conf.width as f32 / s.conf.height as f32, dt.min(0.1));
+        let view = self.sim.cam.view(&self.sim.world, self.sim.cast.me(), s.conf.width as f32 / s.conf.height as f32, step.max(dt).min(0.1));
         s.gpu.render(&t.texture.create_view(&Default::default()), &view, &self.sim.live(&view));
         s.gpu.queue.present(t);
     }
@@ -197,9 +239,23 @@ impl ApplicationHandler for App {
                 s.surface.configure(&s.gpu.device, &s.conf); if self.fixed.is_none() { s.pace.window((z.width, z.height)); }
                 s.gpu.resize((z.width, z.height), s.pace.scale);
             }},
-            WindowEvent::Focused(false) => { self.sim.keys.clear(); self.drag = false; }
+            WindowEvent::Focused(false) => { self.sim.keys.clear(); self.drag = false; if let Some(p) = &mut self.player { p.release(); } }
             WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, repeat, .. }, .. } => {
                 if state == ElementState::Released { self.sim.keys.remove(&k); return; }
+                if let Some(p) = &mut self.player {
+                    // пробел — пауза, пока героя не взяли в руки: тогда это прыжок
+                    match k {
+                        KeyCode::ArrowLeft => { p.skip(&self.sim, -10.0); return; }
+                        KeyCode::ArrowRight => { p.skip(&self.sim, 10.0); return; }
+                        KeyCode::ArrowUp | KeyCode::ArrowDown => return,
+                        KeyCode::KeyP if !repeat => { p.toggle(&self.sim); return; }
+                        KeyCode::Space if p.paused || self.sim.hands <= 0.0 => { if !repeat { p.toggle(&self.sim); } return; }
+                        KeyCode::BracketLeft if !repeat => { p.faster(-1); return; }
+                        KeyCode::BracketRight if !repeat => { p.faster(1); return; }
+                        KeyCode::Home => { p.jump(0.0); return; }
+                        _ => {}
+                    }
+                }
                 self.sim.keys.insert(k);
                 if repeat { return; }
                 match k {
@@ -220,8 +276,16 @@ impl ApplicationHandler for App {
                     _ => {}
                 }
             }
-            WindowEvent::MouseInput { state, .. } => self.drag = state == ElementState::Pressed,
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.drag = state == ElementState::Pressed;
+                if let (Some(p), Some(s)) = (&mut self.player, &self.screen) {
+                    if !self.drag { p.release(); }
+                    else if let (MouseButton::Left, Some((x, y))) = (button, self.mouse) { if p.press(&self.sim, (s.conf.width, s.conf.height), (x as i32, y as i32)) { self.drag = false; } }
+                }
+            }
+            WindowEvent::CursorLeft { .. } => self.mouse = None,
             WindowEvent::CursorMoved { position: p, .. } => {
+                if let (Some(b), Some(s)) = (&mut self.player, &self.screen) { b.moved(&self.sim, (s.conf.width, s.conf.height), p.x as i32); }
                 if let (true, Some((x, y))) = (self.drag, self.mouse) { self.sim.cam.turn((p.x - x) as f32 * 0.005, (p.y - y) as f32 * 0.005); }
                 self.mouse = Some((p.x, p.y));
             }
@@ -348,7 +412,7 @@ fn record(sim: &mut Sim, mut script: Script, o: &Shoot) -> Result<(), String> {
         }
         let Some((g, reel, film, signs)) = &mut set else { continue };
         if std::mem::take(&mut sim.fresh) { g.board(&sim.world); }
-        signs.update(sim.hud(), o.size, g);
+        signs.update(sim.hud(), None, o.size, g);
         if let Some(px) = g.roll(reel, &view, &sim.live(&view))? { film.add(px)?; }
         if said.elapsed().as_secs() >= 10 {
             said = Instant::now();
@@ -381,7 +445,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let root = root();
     let (mut board, mut shot, mut script, mut size, mut mode, mut bench) = (None, None, String::new(), (1280, 720), Mode::Behind, 0u32);
     let (mut fixed, mut place, mut start, mut done) = (None, None, None, None);
-    let mut backends = wgpu::Backends::VULKAN;
+    let (mut backends, mut begin) = (wgpu::Backends::VULKAN, None);
     let (mut tape, mut opts, mut lang, mut missing) = (None, story::Opts::default(), Lang::En, None);
     let (mut film, mut frames, mut fps, mut seconds, mut length, mut join) = (None, film::Range::default(), 60u32, None, false, None);
     let mut args = args.into_iter().peekable();
@@ -399,6 +463,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--speed" => opts.speed = val()?.parse().ok().filter(|v| *v > 0.0).ok_or("--speed больше нуля")?,
             "--fit" => opts.fit = val()?.parse().map_err(|_| "--fit секунды")?,
             "--missing" => missing = Some(val()?),
+            "--begin" => begin = Some(val()?.split(':').try_fold(0.0, |s, x| x.parse::<f32>().ok().map(|x| s * 60.0 + x)).ok_or("--begin 9:30")?),
             "--shot" => shot = Some(val()?),
             "--record" => film = Some(PathBuf::from(val()?)),
             "--length" => length = true,
@@ -437,7 +502,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let board = board.or(first.map(|f| f.1)).unwrap_or_else(|| default_board(&root));
     let t = Instant::now();
     let forest = place.unwrap_or(story.is_none());                 // ролики по ленте — на столе, игра — на поляне
-    let world = open_world(&board, forest)?;
+    let world = open_world(&board, forest)?.finish();
     println!("{}: {:.0}×{:.0}, загрузка {:.1} с", board.display(), world.max.x - world.min.x, world.max.z - world.min.z, t.elapsed().as_secs_f32());
     let mut cast = Cast::new(&world);
     if let Some((x, z)) = start { cast.all[0].hero.pos = glam::Vec3::new(x, world.floor(x, z, 1.4, f32::MAX), z); }
@@ -451,7 +516,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         cam.show = n.checked_sub(1).and_then(|i| q.show(&world, i)).filter(|s| sec < s.sec).map(|s| (s, sec));
     }
     let mut sim = Sim { world, cast, wild, quest, time: 0.0, cam, keys: HashSet::new(), jump: false, acc: 0.0,
-        story, board: name, loader: Loader(None, forest), hands: 0.0, fresh: false, signs: true, guest: Who::Jlc };
+        story, board: name, loader: Loader(None, forest, false), hands: 0.0, fresh: false, signs: true, guest: Who::Jlc };
     if sim.story.is_some() {
         sim.cam.watch();
         // начинаем с лица Клода, надписи на плате — к зрителю
@@ -472,7 +537,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         sim.cam.settle(&sim.world, sim.cast.me());
         let view = sim.cam.view(&sim.world, sim.cast.me(), size.0 as f32 / size.1 as f32, 0.0);
         let live = sim.live(&view);
-        Signs::default().update(sim.hud(), size, &mut g);
+        Signs::default().update(sim.hud(), None, size, &mut g);
         let im = g.shot(&view, &live)?;
         if let Some(p) = shot { im.save(&p).map_err(|e| e.to_string())?; println!("снимок: {p}"); }
         if bench > 0 {
@@ -484,14 +549,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
     if lang == Lang::Ru {
-        if sim.story.is_some() { println!("лента: L — русский или английский, H — убрать надписи; начните управлять — герой ваш, через 4 с без клавиш он снова сам"); }
+        if sim.story.is_some() { println!("лента: пробел или P — пауза, ←/→ — на 10 с назад и вперёд, [ и ] — скорость, Home — с начала, шкала внизу — мышью; L — русский или английский, H — убрать надписи; начните управлять — герой ваш (и пробел снова прыжок), через 4 с без клавиш он снова сам"); }
         println!("Tab — следующий герой, F — слезть с облака или позвать его и сесть, G — позвать гостя,\nна облаке пробел — выше, C — ниже;\nКлодом: держать 1 — сварка, 2 — болгарка, 3 — паяльник, 4 — отбойный молоток, 5 — мультиметр, 6 — огнетушитель, 7 — тряпочка, 8 — осциллограф;\nWASD/стрелки — ходить, Shift — бегом, пробел — прыжок (с Shift — высокий), C — пригнуться,\nQ/E или мышь с нажатой кнопкой — повернуть камеру, колесо — ближе/дальше, V — сменить камеру, F11 — на весь экран, Esc — выход");
     } else {
-        if sim.story.is_some() { println!("story: L — Russian or English, H — hide captions; start steering and the hero is yours, 4 s without keys and he is on his own again"); }
+        if sim.story.is_some() { println!("story: Space or P — pause, left/right — 10 s back and forward, [ and ] — speed, Home — from the start, drag the bar below; L — Russian or English, H — hide captions; start steering and the hero is yours (Space jumps again), 4 s without keys and he is on his own again"); }
         println!("Tab — next hero, F — get off the cloud or call it back, G — call a guest,\non a cloud Space — up, C — down;\nClawd: hold 1 — welder, 2 — grinder, 3 — soldering iron, 4 — jackhammer, 5 — multimeter, 6 — extinguisher, 7 — rag, 8 — oscilloscope;\nWASD/arrows — walk, Shift — run, Space — jump (with Shift — high), C — crouch,\nQ/E or mouse drag — turn the camera, wheel — closer/farther, V — switch camera, F11 — full screen, Esc — quit");
     }
     let el = EventLoop::new().map_err(|e| e.to_string())?;
-    let mut app = App { sim, fixed, backends, screen: None, last: Instant::now(), fps: (0, Instant::now()), drag: false, mouse: None, err: None };
+    let player = sim.story.is_some().then(|| {
+        sim.cam.settle(&sim.world, sim.cast.me());
+        let mut p = player::Player::new(sim.twin());
+        if let Some(t) = begin { p.jump(t); }
+        p
+    });
+    let mut app = App { sim, player, fixed, backends, screen: None, last: Instant::now(), fps: (0, Instant::now()), drag: false, mouse: None, err: None };
     el.run_app(&mut app).map_err(|e| e.to_string())?;
     if app.err.is_none() { let h = &app.sim.cast.me().hero; println!("{} остановился в {:.1}", h.kind.name(lang), h.pos); }
     app.err.map_or(Ok(()), Err)

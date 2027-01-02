@@ -95,6 +95,47 @@ pub fn top(w: u32, h: u32, t: &Top) -> RgbaImage {
     im
 }
 
+/// Пульт ленты в окне: где играем, сколько прожито наперёд, где коммиты. Места — в точках экрана
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Bar { pub play: bool, pub now: u32, pub total: u32, pub pos: i32, pub ready: i32, pub marks: Vec<i32>, pub hover: Option<(i32, String)>, pub speed: String }
+
+/// 9:05, 1:02:03
+pub fn mmss(s: u32) -> String { if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
+
+impl Bar {
+    /// Полоса пульта, без подсказки над ней
+    pub fn height(h: u32) -> i32 { 16 * px(h) }
+    /// Шкала: от и до
+    pub fn track(&self, w: u32, h: u32) -> (i32, i32) {
+        let p = px(h); let t = mmss(self.total).replace(|c: char| c.is_ascii_digit(), "0");
+        let x0 = (26 + tight(&format!("{t} / {t}")) as i32) * p;
+        (x0, (w as i32 - 34 * p).max(x0 + 1))
+    }
+    pub fn draw(&self, w: u32, h: u32) -> RgbaImage {
+        let p = px(h); let up = 13 * p;
+        let mut im = RgbaImage::new(w, (up + Bar::height(h)) as u32);
+        fill(&mut im, [0, up, w as i32, Bar::height(h)], [8, 10, 24, 235]);
+        let y = up + 4 * p;
+        if self.play { for k in 0..4 { fill(&mut im, [(7 + k * 2) * p, y + k * p, 2 * p, (8 - 2 * k) * p], TEXT); } }
+        else { for k in [7, 12] { fill(&mut im, [k * p, y, 3 * p, 8 * p], TEXT); } }
+        let x = print(&mut im, 20 * p, y, p, &mmss(self.now), TEXT);
+        print(&mut im, x + p, y, p, &format!(" / {}", mmss(self.total)), DIM);
+        let (x0, x1) = self.track(w, h);
+        let y = up + 6 * p;
+        fill(&mut im, [x0, y, x1 - x0, 4 * p], [42, 47, 74, 255]);
+        fill(&mut im, [x0, y, self.ready - x0, 4 * p], [92, 99, 138, 255]);
+        fill(&mut im, [x0, y, self.pos - x0, 4 * p], GOLD);
+        for m in &self.marks { fill(&mut im, [*m, y, (p / 2).max(1), 4 * p], LINE); }
+        fill(&mut im, [self.pos - p, y - 3 * p, 3 * p, 10 * p], TEXT);
+        print(&mut im, x1 + 9 * p, up + 4 * p, p, &self.speed, if self.speed == "1x" { DIM } else { GOLD });
+        if let Some((x, t)) = &self.hover {
+            let n = (tight(t) as i32 + 6) * p; let x = (x - n / 2).clamp(0, (w as i32 - n).max(0));
+            fill(&mut im, [x, 0, n, 12 * p], LINE); print(&mut im, x + 3 * p, 2 * p, p, t, TEXT);
+        }
+        im
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

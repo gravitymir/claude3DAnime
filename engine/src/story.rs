@@ -35,10 +35,13 @@ impl Default for Opts { fn default() -> Opts { Opts { from: String::new(), to: "
 
 /// Замер лимитов: когда, сколько процентов съедено за 5 часов и неделю, когда они сбросятся
 type Usage = (i64, [Option<f32>; 2], [Option<i64>; 2]);
+#[derive(Clone)]
 struct Day { date: String, before: f64, tokens: f64, streak: u32, times: Vec<i64> }
 
+#[derive(Clone)]
 enum Phase { Wait, Show(f32), Gap { t: f32, len: f32 }, End }
 
+#[derive(Clone)]
 pub struct Story {
     pub events: Vec<Event>,
     boards: HashMap<String, PathBuf>,
@@ -51,6 +54,11 @@ pub struct Story {
     i: usize, shown: Option<usize>, phase: Phase, t: f32,
     clock: i64, fast: bool,
 }
+
+/// Место в ленте: какое событие идёт и который час
+#[derive(Clone)]
+pub struct Mark { i: usize, shown: Option<usize>, phase: Phase, t: f32, clock: i64, fast: bool }
+impl Mark { pub fn clock(&self) -> i64 { self.clock } }
 
 /// Реплика без служебного: теги вставок, пометки картинок, лишние пробелы; длинная — обрезается
 fn clean(s: &str) -> String {
@@ -178,6 +186,10 @@ impl Story {
     pub fn next_board(&self, now: &str) -> Option<&str> {
         self.events[self.i.min(self.events.len())..].iter().filter_map(|e| e.board.as_deref()).find(|b| *b != now && self.boards.contains_key(*b))
     }
+    pub fn mark(&self) -> Mark { Mark { i: self.i, shown: self.shown, phase: self.phase.clone(), t: self.t, clock: self.clock, fast: self.fast } }
+    pub fn back(&mut self, m: &Mark) { (self.i, self.shown, self.phase, self.t, self.clock, self.fast) = (m.i, m.shown, m.phase.clone(), m.t, m.clock, m.fast); }
+    /// Во сколько секунд просили уложить; 0 — не просили
+    pub fn fit(&self) -> f32 { self.fit }
     /// Сколько секунд уже идёт
     pub fn time(&self) -> f32 { self.t }
     pub fn done(&self) -> bool { matches!(self.phase, Phase::End) }
@@ -253,7 +265,7 @@ impl Story {
         Caption { head, color: [(k.4 >> 16) as u8, (k.4 >> 8) as u8, k.4 as u8], meta, text }
     }
     /// 08:34 ВС 06.12.2026
-    fn stamp(&self, ms: i64) -> String {
+    pub fn stamp(&self, ms: i64) -> String {
         let d = local(ms);
         let w = self.lang.pick("ВСПНВТСРЧТПТСБ", "SUNMONTUEWEDTHUFRISAT");
         let n = w.chars().count() / 7;

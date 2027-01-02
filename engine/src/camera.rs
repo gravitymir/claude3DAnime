@@ -5,6 +5,7 @@ use glam::{Mat4, Vec2, Vec3};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode { Behind, Eyes, Board }
 
+#[derive(Clone)]
 pub struct Camera {
     pub mode: Mode,
     /// Куда смотрит камера по горизонтали и наклон вниз, радианы

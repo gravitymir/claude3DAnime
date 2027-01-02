@@ -182,7 +182,7 @@ impl Gpu {
     pub fn board(&mut self, world: &World) {
         // текстура 0 — белая точка для сеток без картинки
         let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
-        self.texs = std::iter::once(&white).chain(&world.images).map(|im| { let v = upload(&self.device, &self.queue, im); self.picture(&v) }).collect();
+        self.texs = std::iter::once(&vec![white]).chain(&world.images).map(|im| { let v = upload(&self.device, &self.queue, im); self.picture(&v) }).collect();
         let buf = |data: &[u8], usage| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: data, usage });
         self.draws = world.batches.iter().map(|b| Draw {
             vb: buf(bytemuck::cast_slice(&b.mesh.v), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&b.mesh.i), wgpu::BufferUsages::INDEX),
@@ -389,23 +389,29 @@ fn draw(p: &mut wgpu::RenderPass, vb: &wgpu::Buffer, ib: &wgpu::Buffer, n: u32) 
 }
 
 /// Текстура со всеми уменьшенными копиями, чтобы шелкография вдали не рябила.
-fn upload(device: &wgpu::Device, queue: &wgpu::Queue, im: &image::RgbaImage) -> wgpu::TextureView {
+fn upload(device: &wgpu::Device, queue: &wgpu::Queue, list: &[image::RgbaImage]) -> wgpu::TextureView {
     let max = device.limits().max_texture_dimension_2d;
-    let mut cur = even(im);
-    while cur.width() > max || cur.height() > max { cur = half(&cur); }
-    let (w, h) = cur.dimensions();
-    let levels = w.max(h).ilog2() + 1;
+    let made; let list = if list.len() == 1 { made = copies(&list[0]); &made } else { list };
+    let list = &list[list.iter().position(|i| i.width() <= max && i.height() <= max).unwrap_or(0)..];
+    let (w, h) = list[0].dimensions();
+    let levels = list.len() as u32;
     let t = device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         mip_level_count: levels, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[], texture_binding_view_dimension: None });
-    for l in 0..levels {
-        let (w, h) = cur.dimensions();
-        queue.write_texture(wgpu::TexelCopyTextureInfo { texture: &t, mip_level: l, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            &cur, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+    for (l, im) in list.iter().enumerate() {
+        let (w, h) = im.dimensions();
+        queue.write_texture(wgpu::TexelCopyTextureInfo { texture: &t, mip_level: l as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            im, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-        if l + 1 < levels { cur = half(&cur); }
     }
     t.create_view(&Default::default())
+}
+
+/// Картинка и все её уменьшенные копии до одной точки
+pub fn copies(im: &image::RgbaImage) -> Vec<image::RgbaImage> {
+    let mut list = vec![even(im)];
+    while let Some(i) = list.last().filter(|i| i.width() > 1 || i.height() > 1) { let n = half(i); list.push(n); }
+    list
 }
 
 /// Вдвое меньше: среднее по 2×2, прозрачные точки цвет не портят.
@@ -445,5 +451,6 @@ mod tests {
             assert!((l - 121.0 / 167.0).abs() < 0.03, "{l}"); e = super::half(&e);
         }
         assert_eq!(super::even(&e), e);
+        let all = super::copies(&im); assert_eq!((all.len(), all[3] == e, all[8].dimensions()), (9, true, (1, 1)));
     }
 }

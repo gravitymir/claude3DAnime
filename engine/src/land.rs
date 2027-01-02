@@ -15,8 +15,10 @@ pub const DRAFT: f32 = 2.2;
 const GRASS: [f32; 4] = [0.0, 0.95, 0.0, 2.0];
 
 /// Дерево или камень: круглый ствол и крона пошире
+#[derive(Clone)]
 pub struct Solid { pub at: Vec2, pub r: f32, pub crown: f32, pub base: f32, pub top: f32 }
 
+#[derive(Clone)]
 pub struct Land {
     g: Vec<f32>, n: usize,
     pub center: Vec2,

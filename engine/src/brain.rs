@@ -9,16 +9,19 @@ pub enum Way { Rainbow, Stars, Star, Ufo, Visit }
 /// Что Клоду делать, когда идея дошла: место, деталь, инструмент, сколько секунд
 pub type Then = Option<((Vec3, Vec3), Tool, f32)>;
 
+#[derive(Clone)]
 pub struct Gift { pub way: Way, t: f32, wait: f32, word: &'static str, mark: Option<bool>, then: Then, sent: bool, hit: bool, count: usize, trail: f32, ride: Option<Ride>, dist: f32 }
 /// НЛО везёт Клода: откуда, куда, на какой высоте, сколько секунд в пути
 #[derive(Clone, Copy)]
 struct Ride { from: Vec3, to: Vec3, top: f32, sec: f32, face: f32 }
 
 /// Прожектор из глаз на деталь
+#[derive(Clone)]
 pub struct Beam { pub to: Vec3, pub k: f32, pub left: f32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Leisure { Sip, Eat, Nap, Gaze }
+#[derive(Clone)]
 pub struct Idle { pub what: Leisure, t: f32, n: usize }
 
 /// Как герою себя вести, пока он занят в сценке

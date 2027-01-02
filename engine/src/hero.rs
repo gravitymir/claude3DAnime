@@ -12,6 +12,7 @@ const R_FLOOR: f32 = 1.4;       // на что опираются ножки
 #[derive(Clone, Copy, Default)]
 pub struct Intent { pub dir: Vec2, pub run: bool, pub jump: bool, pub high: bool, pub crouch: bool, pub up: bool, pub tool: Option<Tool> }
 
+#[derive(Clone)]
 pub struct Hero {
     pub kind: Kind,
     pub pos: Vec3,

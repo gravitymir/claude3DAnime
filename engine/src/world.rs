@@ -21,7 +21,7 @@ pub struct Vertex {
     pub mat: [f32; 4],
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Mesh { pub v: Vec<Vertex>, pub i: Vec<u32> }
 
 impl Mesh {
@@ -50,7 +50,8 @@ pub struct Batch { pub mesh: Mesh, pub image: Option<usize>, pub blend: bool }
 
 pub struct World {
     pub batches: Vec<Batch>,
-    pub images: Vec<image::RgbaImage>,
+    /// картинки с уменьшенными копиями, от большой к малой; пока копий нет — одна исходная
+    pub images: Vec<Vec<image::RgbaImage>>,
     pub min: Vec3,
     pub max: Vec3,
     /// Высота стола под платой
@@ -81,6 +82,15 @@ fn kicad_green(g: &mut glb::Glb) {
 impl World {
     /// `green` — перекрасить оливковую маску kroute в зелёный KiCad, как на странице
     /// `forest` — вокруг поляна, иначе стол
+    /// Та же плата без картинки: ходить по ней можно, рисовать нечего
+    pub fn bare(&self) -> World {
+        World { batches: vec![], images: vec![], min: self.min, max: self.max, table: self.table, parts: self.parts.clone(), land: self.land.clone(), grid: self.grid.clone(), nx: self.nx, nz: self.nz, org: self.org }
+    }
+    /// Посчитать уменьшенные копии картинок: это долго, поэтому не в главном потоке
+    pub fn finish(mut self) -> World {
+        std::thread::scope(|s| for im in &mut self.images { s.spawn(|| *im = crate::gpu::copies(&im[0])); });
+        self
+    }
     pub fn new(mut g: glb::Glb, green: bool, forest: bool) -> Result<World, String> {
         if green { kicad_green(&mut g); }
         let mut groups: BTreeMap<(bool, Option<usize>), Mesh> = BTreeMap::new();
@@ -131,7 +141,7 @@ impl World {
         }
         if min.x > max.x { return Err("в файле нет платы (узла board)".into()); }
         let table = low - 0.05;
-        let mut w = World { batches: vec![], images: g.images, min, max, table, parts, land: None, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
+        let mut w = World { batches: vec![], images: g.images.into_iter().map(|im| vec![im]).collect(), min, max, table, parts, land: None, grid: vec![], nx: 0, nz: 0, org: Vec2::ZERO };
         w.rasterize(&tris);
         let t = groups.entry((false, None)).or_default();
         if forest {

@@ -4,6 +4,7 @@ use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Look { Rain, Cloud }
+#[derive(Clone)]
 pub struct Jump { pub look: Look, t: f32, from: Vec3, to: Vec3, face: f32, shown: bool }
 
 const FAR: f32 = 40.0;           // ближе — добежит
